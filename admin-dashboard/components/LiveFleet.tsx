@@ -3,13 +3,14 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft, ArrowLeftRight, ChevronRight, Crosshair, Gauge, Maximize2, Minimize2, Radio, Signal, UserRound,
-  Route as RouteIcon, Clock, Timer, Navigation,
+  Route as RouteIcon, Clock, Timer, Navigation, SquareParking, MapPin,
 } from "lucide-react";
 import type { LiveBus } from "@/hooks/useLiveBuses";
 import type { Connection } from "@/hooks/useLiveBuses";
 import { routeApi } from "@/services/busmate";
 import type { Route } from "@/types";
-import { BusMarker, FitBounds, MapView, PanTo, Polyline, StartMarker, StopMarker, routeLine, stopsForDirection, type LatLng } from "./MapView";
+import { BusMarker, FitBounds, LastSeenMarker, MapView, PanTo, ParkingMarker, Polyline, StartMarker, StopMarker, routeLine, stopsForDirection, type LatLng } from "./MapView";
+import { BusFlags, lastSeenText, parkingInfo } from "./BusBadges";
 import { Badge, DemoBadge, EmptyState, LiveDot, Segmented, Skeleton, cn, stagger, type Tone } from "./ui";
 import { clock, etaMinutes, km, timeAgo, tripEnds, tripTitle } from "@/lib/format";
 import { DriverMessageCard, useDriverMessage } from "./DriverMessageCard";
@@ -61,6 +62,22 @@ export function ConnectionPill({ connection }: { connection: Connection }) {
 }
 
 const kmhOf = (b: LiveBus) => (b.speed != null ? Math.round(b.speed * 3.6) : null);
+const hasPos = (b: LiveBus) => b.latitude != null && b.longitude != null;
+const posOf = (b: LiveBus): LatLng => ({ lat: b.latitude!, lng: b.longitude! });
+/** Not on a trip, driving to its parking area (position comes from bus:parking). */
+export const goingToParking = (b: LiveBus) => !b.active_trip_id && b.parking_state === "TO_PARKING" && hasPos(b);
+const hasParking = (b: LiveBus) => b.parking_latitude != null && b.parking_longitude != null;
+
+/** One "P" marker per parking area; buses sharing an area are listed together. */
+export function groupParking(buses: LiveBus[]) {
+  const groups: Record<string, { key: string; position: LatLng; name: string | null; radius: number; buses: string[] }> = {};
+  buses.filter(hasParking).forEach((b) => {
+    const key = `${b.parking_latitude!.toFixed(4)},${b.parking_longitude!.toFixed(4)}`;
+    const g = groups[key] ??= { key, position: { lat: b.parking_latitude!, lng: b.parking_longitude! }, name: b.parking_name ?? null, radius: b.parking_radius_m ?? 150, buses: [] };
+    g.buses.push(b.bus_number);
+  });
+  return Object.values(groups);
+}
 type Filter = "all" | "running" | "stopped" | "offline";
 
 export function LiveFleet({ buses, loading, mapHeight = "h-[520px]", aside, title = "Live Bus Map", listTitle = "Active Buses" }: {
@@ -99,11 +116,20 @@ export function LiveFleet({ buses, loading, mapHeight = "h-[520px]", aside, titl
   }, [buses]);
   const matches = (b: LiveBus) => filter === "all" || fleetBucket(b) === filter;
 
-  const positioned = buses.filter((b) => b.latitude != null && b.longitude != null && b.active_trip_id && matches(b));
-  const fitPoints = useMemo<LatLng[]>(() => positioned.map((b) => ({ lat: b.latitude!, lng: b.longitude! })),
+  const positioned = buses.filter((b) => hasPos(b) && b.active_trip_id && matches(b));
+  // Not on a trip: driving to parking (moves with bus:parking) or a grey "last seen" marker. Shown under "All" only,
+  // so the running view stays clean.
+  const toParking = buses.filter((b) => goingToParking(b) && (filter === "all" || b.id === selectedId));
+  const lastSeen = buses.filter((b) => !b.active_trip_id && hasPos(b) && !goingToParking(b)
+    && (filter === "all" || b.id === selectedId));
+  const parkingGroups = useMemo(() => (selected ? (hasParking(selected) ? groupParking([selected]) : []) : filter === "all" ? groupParking(buses) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selected?.id, selected?.parking_latitude, selected?.parking_longitude, selected?.parking_radius_m, filter,
+      buses.map((b) => `${b.id}:${b.parking_latitude},${b.parking_longitude},${b.parking_radius_m},${b.parking_name}`).join("|")]);
+  const fitPoints = useMemo<LatLng[]>(() => (positioned.length ? positioned : [...toParking, ...lastSeen]).map(posOf),
     // refit only when the set of buses changes, not on every movement
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [positioned.map((b) => b.id).join(",")]);
+    [positioned.map((b) => b.id).join(","), positioned.length ? "" : [...toParking, ...lastSeen].map((b) => b.id).join(",")]);
   const line = useMemo(() => routeLine(route?.path, route?.stops), [route]);
   // Stop numbers follow the running trip: reversed for an evening (FROM_COLLEGE) run.
   const direction = selected ? tripDirection(selected) : null;
@@ -144,10 +170,20 @@ export function LiveFleet({ buses, loading, mapHeight = "h-[520px]", aside, titl
             {route && <Polyline path={line} color="#F5B301" weight={5} />}
             {startPos && <StartMarker position={startPos} label={`START ${clock(selected?.active_trip_start)}`} onAddress={setStartAddress} />}
             {route && mapStops.map((s) => <StopMarker key={s.id} stop={s} highlight={selected?.eta?.nextStop?.stopId === s.id} />)}
+            {parkingGroups.map((g) => <ParkingMarker key={g.key} position={g.position} name={g.name} radius={g.radius} buses={selected ? undefined : g.buses} />)}
+            {lastSeen.map((b) => (
+              <LastSeenMarker key={`ls${b.id}`} position={posOf(b)} label={b.bus_number} note={lastSeenText(b.location_time)}
+                selected={b.id === selectedId} onClick={() => setSelectedId(b.id)} />
+            ))}
+            {toParking.map((b) => (
+              <BusMarker key={`tp${b.id}`} position={posOf(b)} label={b.bus_number} heading={b.heading} freshness="IDLE" color="#7c3aed"
+                note="Going to parking" selected={b.id === selectedId} onClick={() => setSelectedId(b.id)} />
+            ))}
             {positioned.map((b) => (
-              <BusMarker key={b.id} position={{ lat: b.latitude!, lng: b.longitude! }} label={b.bus_number}
+              <BusMarker key={b.id} position={posOf(b)} label={b.bus_number}
                 heading={b.heading} freshness={b.freshness} selected={b.id === selectedId} moving={b.isMoving} speedKmh={kmhOf(b)}
-                demo={!!b.active_trip_is_simulation} onClick={() => setSelectedId(b.id)} />
+                demo={!!b.active_trip_is_simulation} onClick={() => setSelectedId(b.id)}
+                note={b.freshness === "OFFLINE" ? lastSeenText(b.location_time) : b.offRoute ? "Off route" : null} />
             ))}
           </MapView>
           {selected && (
@@ -158,7 +194,9 @@ export function LiveFleet({ buses, loading, mapHeight = "h-[520px]", aside, titl
           {!loading && !positioned.length && (
             <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
               <span className="anim-fade-up rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium shadow-[var(--shadow-md)]">
-                {filter === "all" ? "No bus is on a trip right now. Buses appear here when a driver presses START TRIP." : `No ${filter} buses right now.`}
+                {filter === "all"
+                  ? (lastSeen.length || toParking.length ? "No bus is on a trip right now. Grey pins show where each bus was last seen." : "No bus is on a trip right now. Buses appear here when a driver presses START TRIP.")
+                  : `No ${filter} buses right now.`}
               </span>
             </div>
           )}
@@ -206,6 +244,9 @@ function BusRow({ bus: b, onClick }: { bus: LiveBus; onClick: () => void }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold">{b.bus_number}{b.active_trip_is_simulation && <DemoBadge />}</div>
         <div className="text-muted truncate text-xs">{b.active_trip_id ? (b.route_name ?? runTitle(b)) : (b.route_name ?? "No route")} · {b.driver_name ?? "No driver"}</div>
+        <BusFlags className="mt-1 flex flex-wrap gap-1" lateMinutes={b.lateMinutes} lateStopName={b.lateStopName} offRoute={b.offRoute}
+          parkingState={b.active_trip_id ? null : b.parking_state} />
+        {!b.active_trip_id && hasPos(b) && !goingToParking(b) && <div className="text-subtle mt-0.5 text-[11px]">{lastSeenText(b.location_time)}</div>}
       </div>
       <div className="shrink-0 text-right">
         <Badge tone={m.tone}>{m.text}</Badge>
@@ -249,6 +290,10 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
           {bus.active_trip_id && <Badge tone="blue">{runTitle(bus)}</Badge>}
           {bus.active_trip_is_simulation && <DemoBadge />}
         </div>
+        <BusFlags className="mt-1.5 flex flex-wrap gap-1.5" lateMinutes={bus.lateMinutes} lateStopName={bus.lateStopName} offRoute={bus.offRoute} parkingState={bus.parking_state} />
+        {bus.lateMinutes != null && bus.lateMinutes >= 1 && bus.lateStopName && (
+          <p className="text-muted mt-1 text-[11px]">Behind the route sheet at {bus.lateStopName}</p>
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
         <DriverMessageCard message={driverMsg} className="mb-2 mt-1" />
@@ -259,6 +304,12 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
         <Row icon={Crosshair} label="GPS accuracy">{bus.accuracy != null ? `±${Math.round(bus.accuracy)} m` : "-"}{bus.live?.accuracyLevel ? ` · ${bus.live.accuracyLevel}` : ""}</Row>
         <Row icon={Radio} label="Last update">{timeAgo(bus.location_time)}</Row>
         <Row icon={Clock} label="Trip started">{clock(bus.active_trip_start)}</Row>
+        {(!bus.active_trip_id || bus.freshness === "OFFLINE") && hasPos(bus) && (
+          <Row icon={MapPin} label="Last seen">{lastSeenText(bus.location_time).replace(/^Last seen /, "")}</Row>
+        )}
+        <Row icon={SquareParking} label="Parking">
+          {hasParking(bus) ? `${bus.parking_name || "Parking area"}${parkingInfo(bus.parking_state) ? ` · ${parkingInfo(bus.parking_state)!.label}` : ""}` : "Not set"}
+        </Row>
         {bus.active_trip_id && <Row icon={Crosshair} label="Started from">{startAddress ?? (hasStart ? "Green START pin" : "Waiting for GPS")}</Row>}
         {eta?.nextStop && (
           <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100">

@@ -1,19 +1,23 @@
 "use client";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { useAsync } from "@/hooks/useAsync";
-import { api } from "@/lib/api";
+import { api, errorMessage } from "@/lib/api";
+import { opsApi } from "@/services/busmate";
+import type { OpsSettings } from "@/types";
+import { Switch } from "@/components/ops";
 import { API_URL, GOOGLE_MAPS_API_KEY } from "@/lib/config";
 import { useAuth } from "@/components/AuthProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ChangePasswordForm } from "@/components/PasswordForms";
-import { Badge, Button, Card, Credit, PageHeader } from "@/components/ui";
+import { Badge, Button, Card, Credit, ErrorBox, Input, PageHeader, Skeleton, cn } from "@/components/ui";
 
 export default function SettingsPage() {
   const { user, logout } = useAuth();
   const health = useAsync(() => api<{ status: string; database: string }>("/health"));
   return (
     <>
-      <PageHeader title="Settings" subtitle="Check the connection to the BusMate server, see your account and switch between light and dark theme." />
+      <PageHeader title="Settings" subtitle="Check the connection to the BusMate server, set the transport alert rules, see your account and switch between light and dark theme." />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card delay={0} className="space-y-3 p-5 text-[13px]">
           <h3 className="text-[15px] font-semibold">Connection</h3>
@@ -36,6 +40,7 @@ export default function SettingsPage() {
             <Button variant="danger" onClick={logout}>Logout</Button>
           </div>
         </Card>
+        <TransportRulesCard />
         <Card delay={2} className="space-y-3 p-5 text-[13px]">
           <h3 className="text-[15px] font-semibold">Change password</h3>
           <p className="text-muted">Forgot it? Log out and use "Forgot password?" on the sign-in page.</p>
@@ -48,5 +53,95 @@ export default function SettingsPage() {
         </Card>
       </div>
     </>
+  );
+}
+
+type RuleForm = { lateAlertMinutes: string; longStopMinutes: string; offRouteAlertKm: string; offRouteAlertEvening: boolean };
+const toForm = (o: OpsSettings): RuleForm => ({
+  lateAlertMinutes: String(o.lateAlertMinutes), longStopMinutes: String(o.longStopMinutes),
+  offRouteAlertKm: String(o.offRouteAlertKm), offRouteAlertEvening: o.offRouteAlertEvening,
+});
+
+/** Thresholds for the transport alerts (GET/PUT /ops/settings). */
+function TransportRulesCard() {
+  const settings = useAsync(() => opsApi.settings(), []);
+  const [form, setForm] = useState<RuleForm | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  useEffect(() => { if (settings.data) setForm(toForm(settings.data)); }, [settings.data]);
+
+  const set = (k: "lateAlertMinutes" | "longStopMinutes" | "offRouteAlertKm") => (e: { target: { value: string } }) => {
+    setForm((f) => (f ? { ...f, [k]: e.target.value } : f));
+    setSaved(false);
+  };
+
+  async function save() {
+    if (!form) return;
+    const late = Number(form.lateAlertMinutes), stop = Number(form.longStopMinutes), offKm = Number(form.offRouteAlertKm);
+    if (!Number.isInteger(late) || late < 3 || late > 60) { setError("Late alert: a whole number of minutes from 3 to 60."); return; }
+    if (!Number.isInteger(stop) || stop < 3 || stop > 60) { setError("Long stop alert: a whole number of minutes from 3 to 60."); return; }
+    if (!Number.isFinite(offKm) || offKm < 0.5 || offKm > 20) { setError("Off-route alert: a distance from 0.5 to 20 km."); return; }
+    setBusy(true); setError(null); setSaved(false);
+    try {
+      const next = await opsApi.saveSettings({ lateAlertMinutes: late, longStopMinutes: stop, offRouteAlertKm: offKm, offRouteAlertEvening: form.offRouteAlertEvening });
+      settings.setData(next);
+      setForm(toForm(next));
+      setSaved(true);
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const row = "flex items-center justify-between gap-4";
+  return (
+    <Card delay={2} className="space-y-3 p-5 text-[13px] lg:row-span-2">
+      <div>
+        <h3 className="text-[15px] font-semibold">Transport rules</h3>
+        <p className="text-muted mt-0.5 text-xs">When the admin and transport team get an alert. Every event is still saved in Trip logs.</p>
+      </div>
+      {settings.error && <ErrorBox message={settings.error} onRetry={settings.reload} />}
+      {!form ? (settings.loading ? <div className="space-y-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10" />)}</div> : null) : (
+        <div className="divide-y divide-[var(--border)]">
+          <div className={cn(row, "pb-3")}>
+            <div>
+              <div className="font-medium">Late alert after</div>
+              <div className="text-muted text-xs">Morning run: when a bus is this far behind the route sheet time at a stop.</div>
+            </div>
+            <span className="flex shrink-0 items-center gap-1.5"><Input className="h-8 w-20" type="number" min={3} max={60} value={form.lateAlertMinutes} onChange={set("lateAlertMinutes")} /> <span className="text-muted text-xs">min</span></span>
+          </div>
+          <div className={cn(row, "py-3")}>
+            <div>
+              <div className="font-medium">Long stop alert after</div>
+              <div className="text-muted text-xs">When a bus on a trip has not moved for this long.</div>
+            </div>
+            <span className="flex shrink-0 items-center gap-1.5"><Input className="h-8 w-20" type="number" min={3} max={60} value={form.longStopMinutes} onChange={set("longStopMinutes")} /> <span className="text-muted text-xs">min</span></span>
+          </div>
+          <div className={cn(row, "py-3")}>
+            <div>
+              <div className="font-medium">Off-route alert at</div>
+              <div className="text-muted text-xs">Morning run: when a bus goes this far away from its route. Smaller detours are only logged.</div>
+            </div>
+            <span className="flex shrink-0 items-center gap-1.5"><Input className="h-8 w-20" type="number" min={0.5} max={20} step={0.5} value={form.offRouteAlertKm} onChange={set("offRouteAlertKm")} /> <span className="text-muted text-xs">km</span></span>
+          </div>
+          <div className={cn(row, "pt-3")}>
+            <div>
+              <div className="font-medium">Also alert off-route in the evening</div>
+              <div className="text-muted text-xs">Off by default: in the evening drivers often take other roads to avoid traffic. Route changes are still logged.</div>
+            </div>
+            <Switch label="Also alert off-route in the evening" checked={form.offRouteAlertEvening}
+              onChange={(v) => { setForm((f) => (f ? { ...f, offRouteAlertEvening: v } : f)); setSaved(false); }} />
+          </div>
+        </div>
+      )}
+      {error && <ErrorBox message={error} />}
+      <div className="flex items-center gap-3">
+        <Button loading={busy} disabled={!form} onClick={save}>Save rules</Button>
+        {saved && <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">Saved</span>}
+      </div>
+    </Card>
   );
 }

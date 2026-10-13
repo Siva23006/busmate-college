@@ -4,42 +4,50 @@ import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle, BarChart3, Bell, Bus, ChevronDown, CircleUserRound, FileBarChart, GraduationCap, LayoutDashboard, LogOut, MapPin, Menu,
-  Navigation, Route as RouteIcon, Settings, UserRound, History, Crosshair, X,
+  Navigation, Route as RouteIcon, Settings, UserRound, History, Crosshair, X, CalendarClock, ScrollText, Users,
 } from "lucide-react";
 import { Brand } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
-import { useAuth } from "./AuthProvider";
+import { roleLabel, useAuth, useRole } from "./AuthProvider";
 import { GlobalSearch, type SearchPage } from "./GlobalSearch";
 import { alertApi } from "@/services/busmate";
 import { SosAlarm } from "./SosAlarm";
+import { AlertNotifier, AlertPrefsMenu } from "./AlertNotifier";
+import { AdminOnlyCard } from "./ops";
 import { Credit, RouteDash, cn } from "./ui";
 
-type NavItem = SearchPage;
+/** adminOnly: hidden from the transport team (and the page shows "Only admins can open this page"). */
+type NavItem = SearchPage & { adminOnly?: boolean };
 const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
   { title: "Overview", items: [
     { href: "/", label: "Dashboard", icon: LayoutDashboard, hint: "Today at a glance" },
+    { href: "/today", label: "Today", icon: CalendarClock, hint: "Every bus vs the route sheet: late, not started, running" },
     { href: "/live", label: "Live Buses", icon: Navigation, hint: "All buses on one map" },
     { href: "/track", label: "Track Bus", icon: Crosshair, hint: "Follow one bus and its day" },
   ] },
   { title: "Manage", items: [
-    { href: "/buses", label: "Buses", icon: Bus, hint: "Add buses, assign driver and route" },
-    { href: "/drivers", label: "Drivers", icon: UserRound, hint: "Driver accounts" },
-    { href: "/routes", label: "Routes", icon: RouteIcon, hint: "Routes, stops and run times" },
-    { href: "/stops", label: "Stops", icon: MapPin, hint: "Every stop across routes" },
-    { href: "/students", label: "Students", icon: GraduationCap, hint: "Student accounts" },
+    { adminOnly: true, href: "/buses", label: "Buses", icon: Bus, hint: "Add buses, assign driver and route" },
+    { adminOnly: true, href: "/drivers", label: "Drivers", icon: UserRound, hint: "Driver accounts" },
+    { adminOnly: true, href: "/routes", label: "Routes", icon: RouteIcon, hint: "Routes, stops and run times" },
+    { adminOnly: true, href: "/stops", label: "Stops", icon: MapPin, hint: "Every stop across routes" },
+    { adminOnly: true, href: "/students", label: "Students", icon: GraduationCap, hint: "Student accounts" },
   ] },
   { title: "Reports", items: [
     { href: "/trips", label: "Trips", icon: History, hint: "Trip history and replay" },
-    { href: "/alerts", label: "Alerts", icon: AlertTriangle, hint: "SOS, breakdown, overspeed, offline, off route" },
+    { href: "/logs", label: "Trip logs", icon: ScrollText, hint: "Route changes, long stops, late, location off, parking" },
+    { href: "/alerts", label: "Alerts", icon: AlertTriangle, hint: "SOS, breakdown, overspeed, offline, off route, late, location off" },
     { href: "/reports", label: "Reports", icon: FileBarChart, hint: "Monthly report: on-time, late starts, Excel / PDF" },
     { href: "/analytics", label: "Analytics", icon: BarChart3, hint: "Trips and distance" },
   ] },
   { title: "System", items: [
-    { href: "/settings", label: "Settings", icon: Settings, hint: "Connection, account, theme" },
+    { adminOnly: true, href: "/settings", label: "Settings", icon: Settings, hint: "Connection, transport rules, theme" },
+    { adminOnly: true, href: "/team", label: "Team", icon: Users, hint: "Admin and transport team accounts" },
   ] },
 ];
 const PROFILE_PAGE: NavItem = { href: "/profile", label: "My profile", icon: CircleUserRound, hint: "Your name, email, phone and password" };
 const ALL_PAGES = [...NAV_GROUPS.flatMap((g) => g.items), PROFILE_PAGE];
+const ADMIN_ONLY_PREFIXES = NAV_GROUPS.flatMap((g) => g.items).filter((i) => i.adminOnly).map((i) => i.href);
+const isAdminOnlyPath = (pathname: string) => ADMIN_ONLY_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
 /** Number of open alerts, refreshed on navigation and every minute. */
 function useOpenAlertCount(pathname: string) {
@@ -57,6 +65,10 @@ function useOpenAlertCount(pathname: string) {
 export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { user, logout } = useAuth();
+  const { isAdmin } = useRole();
+  const navGroups = NAV_GROUPS.map((g) => ({ ...g, items: g.items.filter((i) => isAdmin || !i.adminOnly) })).filter((g) => g.items.length);
+  const pages = isAdmin ? ALL_PAGES : ALL_PAGES.filter((p) => !(p as NavItem).adminOnly);
+  const blocked = !isAdmin && isAdminOnlyPath(pathname);
   const [open, setOpen] = useState(false);
   const alerts = useOpenAlertCount(pathname);
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
@@ -66,6 +78,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="flex min-h-screen">
       {/* Sidebar */}
       <SosAlarm />
+      <AlertNotifier />
       <aside className={cn(
         "no-print fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[var(--border)] bg-[var(--sidebar)] transition-transform duration-300 lg:translate-x-0",
         open ? "translate-x-0 shadow-[var(--shadow-lg)]" : "-translate-x-full",
@@ -79,7 +92,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 pb-3">
-          {NAV_GROUPS.map((g) => (
+          {navGroups.map((g) => (
             <div key={g.title} className="mt-3 first:mt-1">
               <div className="text-subtle px-3 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em]">{g.title}</div>
               <div className="space-y-0.5">
@@ -125,7 +138,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <button className="text-muted rounded-lg p-2 hover:bg-[var(--surface-3)] lg:hidden" onClick={() => setOpen(true)} aria-label="Open menu">
             <Menu className="h-5 w-5" />
           </button>
-          <GlobalSearch pages={ALL_PAGES} />
+          <GlobalSearch pages={pages} />
           <div className="flex-1" />
           <ThemeToggle />
           <Link href="/alerts" className="text-muted relative rounded-lg p-2 transition hover:bg-[var(--surface-3)] hover:text-[var(--text)]"
@@ -137,9 +150,9 @@ export function AppShell({ children }: { children: ReactNode }) {
               </span>
             )}
           </Link>
-          <UserMenu name={user?.name ?? "Admin"} initials={initials} onLogout={logout} />
+          <UserMenu name={user?.name ?? "Admin"} role={roleLabel(user?.role)} isAdmin={isAdmin} initials={initials} onLogout={logout} />
         </header>
-        <main key={pathname} className="anim-fade-in flex-1 px-4 py-5 lg:px-6">{children}</main>
+        <main key={pathname} className="anim-fade-in flex-1 px-4 py-5 lg:px-6">{blocked ? <AdminOnlyCard /> : children}</main>
         <footer className="no-print text-subtle flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-4 py-3 lg:px-6">
           <Credit />
           <span className="text-[11px]">BusMate · Smart College Transport</span>
@@ -149,8 +162,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   );
 }
 
-/** Top-bar user chip: opens a small menu with "My profile", "Settings" and "Log out". */
-function UserMenu({ name, initials, onLogout }: { name: string; initials: string; onLogout: () => void }) {
+/** Top-bar user chip: opens a small menu with "My profile", "Settings", alert options and "Log out". */
+function UserMenu({ name, role, isAdmin, initials, onLogout }: { name: string; role: string; isAdmin: boolean; initials: string; onLogout: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
   const pathname = usePathname();
@@ -172,18 +185,21 @@ function UserMenu({ name, initials, onLogout }: { name: string; initials: string
         <span className="grid h-8 w-8 place-items-center rounded-full bg-gradient-to-br from-primary to-indigo-500 text-[11px] font-bold text-white">{initials}</span>
         <span className="hidden leading-tight sm:block">
           <span className="block max-w-[140px] truncate text-[13px] font-semibold">{name}</span>
-          <span className="text-muted block text-[11px]">Administrator</span>
+          <span className="text-muted block text-[11px]">{role}</span>
         </span>
         <ChevronDown className={cn("text-muted h-3.5 w-3.5 transition-transform", open && "rotate-180")} />
       </button>
       {open && (
-        <div role="menu" className="anim-scale-in absolute right-0 top-11 z-50 w-52 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1 shadow-[var(--shadow-lg)]">
+        <div role="menu" className="anim-scale-in absolute right-0 top-11 z-50 w-60 overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--surface)] py-1 shadow-[var(--shadow-lg)]">
           <div className="border-b border-[var(--border)] px-3 pb-2 pt-1.5">
             <div className="truncate text-[13px] font-semibold">{name}</div>
-            <div className="text-muted text-[11px]">Administrator</div>
+            <div className="text-muted text-[11px]">{role}</div>
           </div>
           <Link href="/profile" role="menuitem" className={item} onClick={() => setOpen(false)}><CircleUserRound className="text-muted h-4 w-4" /> My profile</Link>
-          <Link href="/settings" role="menuitem" className={item} onClick={() => setOpen(false)}><Settings className="text-muted h-4 w-4" /> Settings</Link>
+          {isAdmin && <Link href="/settings" role="menuitem" className={item} onClick={() => setOpen(false)}><Settings className="text-muted h-4 w-4" /> Settings</Link>}
+          <div className="my-1 border-t border-[var(--border)]" />
+          <AlertPrefsMenu itemClass={item} />
+          <div className="my-1 border-t border-[var(--border)]" />
           <button type="button" role="menuitem" onClick={() => { setOpen(false); onLogout(); }} className={cn(item, "text-red-600 hover:bg-red-50 dark:hover:bg-red-500/10")}>
             <LogOut className="h-4 w-4" /> Log out
           </button>

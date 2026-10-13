@@ -3,19 +3,26 @@ const db = require('../config/db');
 const realtime = require('./realtime');
 
 const THROTTLE_MS = 5 * 60 * 1000;
-// Shown to the admin. (Weak GPS is normal in traffic/tunnels and is no longer an alert.)
-const IMPORTANT_TYPES = ['SOS', 'BREAKDOWN', 'OVERSPEED', 'BUS_OFFLINE', 'ROUTE_DEVIATION'];
+// Shown to the admin and transport team. (Weak GPS is normal in traffic/tunnels and is not an alert.)
+const IMPORTANT_TYPES = [
+  'SOS', 'BREAKDOWN', 'OVERSPEED', 'BUS_OFFLINE', 'ROUTE_DEVIATION',
+  'LATE', 'LONG_STOP', 'LOCATION_OFF', 'NOT_STARTED', 'NOT_PARKED',
+];
 const lastRaised = new Map(); // `${busId}:${type}` -> time
 
-async function raise({ busId = null, tripId = null, type, severity = 'WARNING', message, throttle = true }) {
+async function raise({
+  busId = null, tripId = null, type, severity = 'WARNING', message, throttle = true,
+  latitude = null, longitude = null, eventId = null,
+}) {
   const key = `${busId}:${type}`;
   const now = Date.now();
   if (throttle && lastRaised.has(key) && now - lastRaised.get(key) < THROTTLE_MS) return null;
   lastRaised.set(key, now);
   const { rows } = await db.query(
-    `INSERT INTO alerts (bus_id, trip_id, type, severity, message) VALUES ($1,$2,$3,$4,$5)
+    `INSERT INTO alerts (bus_id, trip_id, type, severity, message, latitude, longitude, event_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
      RETURNING *, (SELECT bus_number FROM buses WHERE id = $1) AS bus_number`,
-    [busId, tripId, type, severity, message],
+    [busId, tripId, type, severity, message, latitude, longitude, eventId],
   );
   realtime.toAdmins('admin:alert', rows[0]);
   return rows[0];

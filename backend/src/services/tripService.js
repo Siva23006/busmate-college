@@ -9,6 +9,7 @@ const studentModel = require('../models/studentModel');
 const realtime = require('./realtime');
 const notificationService = require('./notificationService');
 const tripState = require('./tripState');
+const opsService = require('./opsService');
 
 async function driverForUser(user) {
   const driver = await driverModel.findByUserId(user.id);
@@ -44,6 +45,7 @@ async function startTrip(user, busId, { isSimulation = false, direction = 'TO_CO
     return id;
   });
   const trip = await tripModel.findById(tripId);
+  await opsService.onTripStarted(trip);
 
   const event = { tripId, busId: Number(busId), busNumber: bus.bus_number, routeId: bus.route_id, startTime: trip.start_time, isSimulation, direction };
   realtime.toBusAndAdmins(busId, 'trip:started', event);
@@ -91,6 +93,13 @@ async function endTrip(user, tripId, { byAdmin = false } = {}) {
   });
   tripState.drop(tripId);
   const done = await tripModel.findById(tripId);
+  // Close open log entries; if the bus has a parking area and is not in it, the driver app
+  // keeps tracking until the bus is parked ("Drive to parking").
+  let parking = null;
+  if (!done.is_simulation) {
+    parking = await opsService.onTripEnded(done).catch((e) => { console.warn('[ops] trip end:', e.message); return null; });
+  }
+  done.parking = parking;
   const event = {
     tripId: Number(tripId), busId: Number(trip.bus_id), busNumber: trip.bus_number,
     startTime: done.start_time, endTime: done.end_time, durationSeconds: done.duration_seconds,

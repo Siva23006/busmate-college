@@ -16,6 +16,21 @@ class TripProvider extends ChangeNotifier {
       notifyListeners();
       loadHome();
     };
+    // Drive-to-parking finished by itself.
+    tracker.onParked = () {
+      if (parkingTarget != null) parkingDone = true;
+      notifyListeners();
+      loadHome();
+    };
+    tracker.onParkingStopped = (message) {
+      if (!parkingDone) {
+        parkingTarget = null;
+        parkingBusId = null;
+        parkingError = null;
+      }
+      notifyListeners();
+      loadHome();
+    };
   }
 
   final ApiClient api;
@@ -28,6 +43,19 @@ class TripProvider extends ChangeNotifier {
   BusInfo? activeBus;
   Trip? lastCompleted;
   bool _starting = false;
+
+  /// "Drive to parking" screen is shown while this is set (after END TRIP, or resumed from home).
+  ParkingInfo? parkingTarget;
+  int? parkingBusId;
+
+  /// The bus reached its parking area: the parking screen shows "Parked".
+  bool parkingDone = false;
+
+  /// Parking tracking could not start (e.g. Location off): shown with a retry button.
+  String? parkingError;
+
+  /// Parking result of the last END TRIP (for the small "Parked" note on the summary).
+  ParkingInfo? lastParking;
 
   /// The driver's recent trips (Trips tab). null = not loaded yet.
   List<Trip>? history;
@@ -56,12 +84,32 @@ class TripProvider extends ChangeNotifier {
       } else if (t == null && !tracker.isRunning) {
         activeTrip = null;
       }
+      // App reopened while the parking service is still running: show the parking screen again.
+      if (activeTrip == null && parkingTarget == null && !tracker.parkingActive) {
+        final bus = busToPark;
+        final target = bus?.parking;
+        if (bus != null && target != null && await LocationTracker.parkingServiceRunning()) {
+          parkingTarget = target;
+          parkingBusId = bus.id;
+          parkingDone = false;
+          parkingError = null;
+          tracker.attachParking(target);
+        }
+      }
     } on ApiException catch (e) {
       error = e.message;
     } finally {
       loading = false;
       notifyListeners();
     }
+  }
+
+  /// A bus of this driver that still has to drive to its parking area (parking_state TO_PARKING).
+  BusInfo? get busToPark {
+    for (final b in home?.buses ?? <BusInfo>[]) {
+      if (b.mustDriveToParking && b.parking != null) return b;
+    }
+    return null;
   }
 
   Future<void> loadHistory() async {
@@ -91,6 +139,7 @@ class TripProvider extends ChangeNotifier {
     _starting = true;
     try {
       final res = await api.post('/trips/start', {'busId': bus.id, 'direction': direction});
+      _clearParking();
       final trip = Trip.fromJson(res['trip'] as Map<String, dynamic>);
       activeTrip = trip;
       activeBus = bus;
@@ -116,12 +165,97 @@ class TripProvider extends ChangeNotifier {
     await tracker.stop();
     WakelockPlus.disable().catchError((_) {});
     final done = Trip.fromJson(res['trip'] as Map<String, dynamic>);
+    final p = res['parking'];
+    final parking = p is Map<String, dynamic> ? ParkingInfo.fromJson(p) : null;
+    lastParking = parking;
     lastCompleted = done;
     activeTrip = null;
     history = null; // reload the Trips tab next time
+    if (parking != null && parking.mustPark) {
+      // The bus is not in its parking area: keep sharing the location until it gets there.
+      parkingTarget = parking;
+      parkingBusId = trip.busId;
+      parkingDone = false;
+      parkingError = null;
+      notifyListeners();
+      await startParking();
+    }
     notifyListeners();
     loadHome();
     return done;
+  }
+
+  /// Starts (or restarts) the drive-to-parking tracking for [parkingTarget].
+  Future<void> startParking() async {
+    final target = parkingTarget;
+    final busId = parkingBusId;
+    final token = api.token;
+    if (target == null || busId == null || token == null) return;
+    parkingError = null;
+    notifyListeners();
+    try {
+      await tracker.startParking(busId: busId, token: token, target: target);
+    } on TrackingStartException catch (e) {
+      parkingError = e.message;
+    } catch (_) {
+      parkingError = 'Could not start parking tracking. Try again.';
+    }
+    notifyListeners();
+  }
+
+  /// Home screen "Continue to parking": the bus is still TO_PARKING on the server.
+  Future<void> continueParking(BusInfo bus) async {
+    final target = bus.parking;
+    if (target == null) return;
+    parkingTarget = target;
+    parkingBusId = bus.id;
+    parkingDone = false;
+    parkingError = null;
+    notifyListeners();
+    if (await LocationTracker.parkingServiceRunning()) {
+      tracker.attachParking(target);
+    } else {
+      await startParking();
+    }
+  }
+
+  /// "I can't park now": the transport office gets a "Not parked" alert. Returns true when the
+  /// server says the bus is in fact parked.
+  Future<bool> giveUpParking() async {
+    final busId = parkingBusId;
+    var parked = false;
+    if (busId != null) {
+      final res = await api.post('/tracking/parking/stop', {'busId': busId});
+      parked = res['parked'] == true;
+    }
+    await tracker.stopParking();
+    if (parked) {
+      parkingDone = true;
+      notifyListeners();
+    } else {
+      _clearParking();
+      lastCompleted = null;
+      lastParking = null;
+      notifyListeners();
+    }
+    loadHome();
+    return parked;
+  }
+
+  /// Leaves the parking screen (after "Parked") and goes back to home.
+  void finishParking() {
+    _clearParking();
+    lastCompleted = null;
+    lastParking = null;
+    notifyListeners();
+    loadHome();
+  }
+
+  void _clearParking() {
+    parkingTarget = null;
+    parkingBusId = null;
+    parkingDone = false;
+    parkingError = null;
   }
 
   /// Emergency alert to the transport office. Works with or without a running trip.
@@ -169,6 +303,7 @@ class TripProvider extends ChangeNotifier {
 
   void dismissCompleted() {
     lastCompleted = null;
+    lastParking = null;
     notifyListeners();
     loadHome();
   }
@@ -179,6 +314,8 @@ class TripProvider extends ChangeNotifier {
     activeTrip = null;
     activeBus = null;
     lastCompleted = null;
+    lastParking = null;
+    _clearParking();
     history = null;
     historyError = null;
     notifyListeners();

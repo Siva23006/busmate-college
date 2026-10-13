@@ -3,18 +3,18 @@ import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle, ArrowRight, Bus, CalendarClock, CheckCircle2, ChevronRight, Crosshair, GraduationCap, History,
-  Info, Radio, Route as RouteIcon, UserRound, WifiOff,
+  Info, Radio, Route as RouteIcon, ScrollText, UserRound, WifiOff, Sunrise,
 } from "lucide-react";
 import { useLiveBuses } from "@/hooks/useLiveBuses";
 import { useAsync } from "@/hooks/useAsync";
-import { useAuth } from "@/components/AuthProvider";
-import { alertApi, dashboardApi, driverApi, tripApi } from "@/services/busmate";
+import { useAuth, useRole } from "@/components/AuthProvider";
+import { alertApi, dashboardApi, driverApi, opsApi, tripApi } from "@/services/busmate";
 import { ConnectionPill, LiveFleet } from "@/components/LiveFleet";
 import { Ring } from "@/components/Ring";
-import { useAlertToasts } from "@/components/Toasts";
+import { anyTimeMs } from "@/components/ops";
 import { Card, CardHeader, ErrorBox, IconTile, PageHeader, Skeleton, StatCard, cn, type Tone } from "@/components/ui";
 import { alertTitle, localDate, timeAgo } from "@/lib/format";
-import type { Alert } from "@/types";
+import type { Alert, TodayBoard } from "@/types";
 
 function greeting() {
   const h = new Date().getHours();
@@ -29,9 +29,11 @@ const SEVERITY: Record<Alert["severity"], { tone: Tone; text: string }> = {
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const toasts = useAlertToasts();
+  const { isAdmin } = useRole();
   const [liveAlerts, setLiveAlerts] = useState<Alert[]>([]);
-  const { buses, connection, loading } = useLiveBuses((a) => { toasts.push(a); setLiveAlerts((x) => [a, ...x]); });
+  // Pop-ups for new alerts come from AlertNotifier (AppShell) on every page.
+  const { buses, connection, loading } = useLiveBuses((a) => { setLiveAlerts((x) => [a, ...x]); });
+  const morning = useAsync(() => opsApi.today("TO_COLLEGE"));
   const stats = useAsync(() => dashboardApi.stats().then((r) => r.stats));
   const alerts = useAsync(() => alertApi.list(false).then((r) => r.alerts));
   const today = useAsync(() => tripApi.list({ date: localDate(), limit: 200 }).then((r) => r.trips));
@@ -39,9 +41,9 @@ export default function DashboardPage() {
 
   // Keep counters fresh as trips start/end
   useEffect(() => {
-    const t = setInterval(() => { stats.reload(); today.reload(); drivers.reload(); }, 30000);
+    const t = setInterval(() => { stats.reload(); today.reload(); drivers.reload(); morning.reload(); }, 30000);
     return () => clearInterval(t);
-  }, [stats.reload, today.reload, drivers.reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [stats.reload, today.reload, drivers.reload, morning.reload]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = stats.data;
   const total = s?.total_buses ?? buses.length;
@@ -103,6 +105,8 @@ export default function DashboardPage() {
         <StatCard delay={5} label="Active Drivers" value={s?.active_drivers} icon={UserRound} tone="sky"
           caption={drivers.data ? `${driversOnTrip} on a trip now` : undefined} captionTone="sky" />
       </div>
+
+      <MorningCard board={morning.data} loading={morning.loading && !morning.data} error={morning.error} />
 
       {/* Live map + Active buses + Recent alerts */}
       <LiveFleet buses={buses} loading={loading} mapHeight="h-[580px]" aside={
@@ -168,12 +172,17 @@ export default function DashboardPage() {
         <Card delay={3}>
           <CardHeader title="Quick Actions" subtitle="Common tasks, one click away" />
           <ul className="p-2">
-            {[
+            {(isAdmin ? [
               { href: "/track", icon: Crosshair, tone: "blue" as Tone, title: "Track a bus", text: "Live position, ETA and today's trips" },
               { href: "/buses", icon: Bus, tone: "green" as Tone, title: "Add or edit buses", text: "Assign a driver and a route" },
               { href: "/routes", icon: RouteIcon, tone: "amber" as Tone, title: "Plan a route", text: "Stops on the map, run times" },
               { href: "/trips", icon: History, tone: "violet" as Tone, title: "Trip reports", text: "History, replay and CSV export" },
-            ].map((q) => (
+            ] : [
+              { href: "/track", icon: Crosshair, tone: "blue" as Tone, title: "Track a bus", text: "Live position, ETA and today's trips" },
+              { href: "/today", icon: CalendarClock, tone: "green" as Tone, title: "Today", text: "Late, not started and running buses" },
+              { href: "/logs", icon: ScrollText, tone: "amber" as Tone, title: "Trip logs", text: "Route changes, long stops, location off" },
+              { href: "/trips", icon: History, tone: "violet" as Tone, title: "Trip reports", text: "History, replay and CSV export" },
+            ]).map((q) => (
               <li key={q.href}>
                 <Link href={q.href} className="group flex items-center gap-3 rounded-xl px-2 py-2 transition hover:bg-[var(--surface-2)]">
                   <IconTile icon={q.icon} tone={q.tone} size="sm" />
@@ -188,7 +197,56 @@ export default function DashboardPage() {
           </ul>
         </Card>
       </div>
-      {toasts.view}
     </>
+  );
+}
+
+/** Small "Today (morning)" strip: running / late / not started, links to /today. */
+function MorningCard({ board, loading, error }: { board: TodayBoard | null; loading: boolean; error: string | null }) {
+  const counts = useMemo(() => {
+    if (!board) return null;
+    const now = Date.now();
+    const limit = board.settings.lateAlertMinutes;
+    let running = 0, late = 0, notStarted = 0, reached = 0;
+    for (const b of board.buses) {
+      const st = b.trip?.status;
+      if (st === "ACTIVE") running++;
+      if (st === "COMPLETED") reached++;
+      if ((st === "ACTIVE" || st === "COMPLETED") && b.lateMinutes != null && b.lateMinutes >= limit) late++;
+      if (!st || st === "SCHEDULED" || st === "CANCELLED") {
+        const start = anyTimeMs(b.scheduledStart);
+        if (start != null && start < now && b.status !== "MAINTENANCE" && b.status !== "INACTIVE") notStarted++;
+      }
+    }
+    return { running, late, notStarted, reached };
+  }, [board]);
+  if (error) return null; // the Today page shows the error in full
+  const items: { label: string; value: number | undefined; cls: string }[] = [
+    { label: "Running", value: counts?.running, cls: "" },
+    { label: "Late", value: counts?.late, cls: counts?.late ? "text-red-600 dark:text-red-400" : "" },
+    { label: "Not started", value: counts?.notStarted, cls: counts?.notStarted ? "text-red-600 dark:text-red-400" : "" },
+    { label: "Reached", value: counts?.reached, cls: "" },
+  ];
+  return (
+    <Link href="/today" className="group mb-4 block">
+      <Card delay={1} hover className="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 py-3">
+        <span className="flex items-center gap-2.5">
+          <IconTile icon={Sunrise} tone="amber" size="sm" />
+          <span className="leading-tight">
+            <span className="block text-[13px] font-semibold">Today (morning)</span>
+            <span className="text-muted block text-[11px]">Buses vs the route sheet</span>
+          </span>
+        </span>
+        <span className="flex flex-1 flex-wrap items-center gap-x-6 gap-y-1">
+          {items.map((i) => (
+            <span key={i.label} className="flex items-baseline gap-1.5">
+              {loading || i.value == null ? <Skeleton className="h-5 w-6" /> : <span className={cn("num text-lg font-bold", i.cls)}>{i.value}</span>}
+              <span className="text-muted text-xs">{i.label}</span>
+            </span>
+          ))}
+        </span>
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary-text">Open Today <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" /></span>
+      </Card>
+    </Link>
   );
 }

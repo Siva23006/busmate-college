@@ -5,6 +5,7 @@ const env = require('../config/env');
 const realtime = require('./realtime');
 const alertService = require('./alertService');
 const tripState = require('./tripState');
+const opsService = require('./opsService');
 
 async function check() {
   const { rows } = await db.query(
@@ -24,9 +25,15 @@ async function check() {
     realtime.toBusAndAdmins(r.bus_id, 'bus:status', {
       busId: Number(r.bus_id), status: 'OFFLINE', lastSeen: r.received_at, at: new Date().toISOString(),
     });
+    // Log where the bus was when it went silent (no second alert if the phone already said "GPS off").
+    const ev = await opsService.locationTurnedOff({ busId: r.bus_id, tripId: r.trip_id, reason: 'NO_UPDATES', alert: false })
+      .catch((e) => { console.warn('[offline-monitor] log:', e.message); return null; });
+    const { rows: last } = await db.query('SELECT latitude, longitude FROM live_locations WHERE bus_id = $1', [r.bus_id]);
+    if (ev === null && state && state.gpsOffSignalled) continue;
     await alertService.raise({
       busId: r.bus_id, tripId: r.trip_id, type: 'BUS_OFFLINE', severity: 'CRITICAL',
-      message: `${r.bus_number} stopped sending location (no update for over ${env.BUS_OFFLINE_AFTER_SECONDS} s).`,
+      latitude: last[0] ? last[0].latitude : null, longitude: last[0] ? last[0].longitude : null, eventId: ev ? ev.id : null,
+      message: `${r.bus_number} stopped sending location (no update for over ${env.BUS_OFFLINE_AFTER_SECONDS} s). Last location is saved.`,
     });
   }
 }

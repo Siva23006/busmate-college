@@ -102,8 +102,57 @@ class RouteInfo {
   String? get scheduledStart => timeFor(toCollege);
 }
 
+/// Where the bus must be parked after a trip, and (after END TRIP) whether it is there yet.
+class ParkingInfo {
+  const ParkingInfo({required this.name, this.latitude, this.longitude, this.radiusM, this.distanceM, this.mustPark = false, this.parked = false});
+  final String name;
+  final double? latitude;
+  final double? longitude;
+  final double? radiusM;
+
+  /// Distance from the bus to the parking area when the server last checked (metres).
+  final double? distanceM;
+
+  /// true = the bus is not inside its parking area and must drive there ("required").
+  final bool mustPark;
+  final bool parked;
+
+  bool get hasLocation => latitude != null && longitude != null;
+
+  /// `parking` of POST /trips/end: {required, parked, name, latitude, longitude, radiusM, distanceM}.
+  factory ParkingInfo.fromJson(Map<String, dynamic> j) {
+    final name = j['name']?.toString().trim();
+    return ParkingInfo(
+      name: name == null || name.isEmpty ? 'Parking area' : name,
+      latitude: _double(j['latitude']),
+      longitude: _double(j['longitude']),
+      radiusM: _double(j['radiusM']),
+      distanceM: _double(j['distanceM']),
+      mustPark: j['required'] == true,
+      parked: j['parked'] == true,
+    );
+  }
+}
+
+/// Parking state of a bus (GET /driver/home): the bus still has to drive to its parking area.
+const String parkingToPark = 'TO_PARKING';
+
 class BusInfo {
-  BusInfo({required this.id, required this.number, required this.status, this.registration, this.route, this.activeTripId, this.isDemo = false, this.speedLimitKmh});
+  BusInfo({
+    required this.id,
+    required this.number,
+    required this.status,
+    this.registration,
+    this.route,
+    this.activeTripId,
+    this.isDemo = false,
+    this.speedLimitKmh,
+    this.parkingName,
+    this.parkingLatitude,
+    this.parkingLongitude,
+    this.parkingRadiusM,
+    this.parkingState,
+  });
   final int id;
   final String number;
   final String status;
@@ -115,6 +164,30 @@ class BusInfo {
   /// Speed limit set by the admin for this bus (km/h).
   final int? speedLimitKmh;
 
+  /// Parking area assigned by the admin (null when not set).
+  final String? parkingName;
+  final double? parkingLatitude;
+  final double? parkingLongitude;
+  final double? parkingRadiusM;
+
+  /// "PARKED" | "TO_PARKING" | "NOT_PARKED" | null.
+  final String? parkingState;
+
+  bool get mustDriveToParking => parkingState == parkingToPark;
+
+  /// The assigned parking area, or null when none is set.
+  ParkingInfo? get parking {
+    final name = parkingName?.trim() ?? '';
+    if (name.isEmpty && (parkingLatitude == null || parkingLongitude == null)) return null;
+    return ParkingInfo(
+      name: name.isEmpty ? 'Parking area' : name,
+      latitude: parkingLatitude,
+      longitude: parkingLongitude,
+      radiusM: parkingRadiusM,
+      mustPark: mustDriveToParking,
+    );
+  }
+
   factory BusInfo.fromJson(Map<String, dynamic> j) => BusInfo(
         id: _int(j['id'])!,
         number: j['bus_number'] as String? ?? '',
@@ -124,6 +197,11 @@ class BusInfo {
         activeTripId: _int(j['active_trip_id']),
         isDemo: j['is_demo'] == true,
         speedLimitKmh: _int(j['speed_limit_effective']) ?? _int(j['speed_limit_kmh']),
+        parkingName: j['parking_name']?.toString(),
+        parkingLatitude: _double(j['parking_latitude']),
+        parkingLongitude: _double(j['parking_longitude']),
+        parkingRadiusM: _double(j['parking_radius_m']),
+        parkingState: j['parking_state']?.toString(),
       );
 }
 

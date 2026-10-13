@@ -18,8 +18,10 @@ const trips = {
     res.status(result.resumed ? 200 : 201).json(result);
   },
   async end(req, res) {
-    const trip = await tripService.endTrip(req.user, req.valid.body.tripId, { byAdmin: req.user.role === 'ADMIN' });
-    res.json({ trip });
+    const byAdmin = req.user.role === 'ADMIN' || req.user.role === 'TRANSPORT';
+    const trip = await tripService.endTrip(req.user, req.valid.body.tripId, { byAdmin });
+    // parking: { required, parked, name, latitude, longitude, radiusM, distanceM } or null
+    res.json({ trip, parking: trip.parking || null });
   },
   async list(req, res) { res.json({ trips: await tripModel.list(req.valid.query) }); },
   async active(_req, res) { res.json({ trips: await tripModel.listActive() }); },

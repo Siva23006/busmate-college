@@ -7,7 +7,9 @@ import 'package:geolocator/geolocator.dart';
 
 import '../core/api_client.dart';
 import '../core/config.dart';
+import '../models/models.dart';
 import '../utils/accuracy.dart';
+import '../utils/format.dart';
 import 'tracking_task.dart';
 
 enum GpsState { connected, weak, unavailable }
@@ -93,6 +95,27 @@ class LocationTracker extends ChangeNotifier {
   /// Speed limit for this bus, from the server (admin setting).
   int? speedLimitKmh;
 
+  /// Location (GPS) is switched off on the phone, as reported by the background service.
+  bool gpsOff = false;
+
+  // ---- Drive to parking (after END TRIP, when the bus is not in its parking area) ----
+
+  /// Where the bus is going. Set while [parkingActive].
+  ParkingInfo? parking;
+
+  /// The background service is running in parking mode for this screen.
+  bool parkingActive = false;
+
+  /// Live distance to the parking area (metres).
+  double? parkingDistanceM;
+  GpsFix? parkingFix;
+
+  /// The server said the bus is inside its parking area (the service has stopped itself).
+  VoidCallback? onParked;
+
+  /// The service stopped parking mode without parking (server said stop, or logged out).
+  void Function(String? message)? onParkingStopped;
+
   int? _tripId;
   bool _listening = false;
   StreamSubscription<List<ConnectivityResult>>? _connSub;
@@ -170,6 +193,8 @@ class LocationTracker extends ChangeNotifier {
   Future<void> start({required int busId, required int tripId, required String token}) async {
     await ensureReady();
     _tripId = tripId;
+    _clearParkingState();
+    gpsOff = false;
     startedAt ??= DateTime.now();
     _reset();
 
@@ -184,6 +209,8 @@ class LocationTracker extends ChangeNotifier {
       await FlutterForegroundTask.saveData(key: TrackingKeys.token, value: token);
       await FlutterForegroundTask.saveData(key: TrackingKeys.busId, value: busId);
       await FlutterForegroundTask.saveData(key: TrackingKeys.tripId, value: tripId);
+      await TrackingKeys.clearParking();
+      await FlutterForegroundTask.saveData(key: TrackingKeys.mode, value: TrackingKeys.modeTrip);
       final ServiceRequestResult result = running
           ? await FlutterForegroundTask.restartService()
           : await FlutterForegroundTask.startService(
@@ -243,17 +270,27 @@ class LocationTracker extends ChangeNotifier {
   }
 
   void _onTaskData(Object data) {
-    if (data is! Map || !isRunning) return;
+    if (data is! Map) return;
+    if (parkingActive) {
+      _onParkingData(data);
+      return;
+    }
+    if (!isRunning) return;
     switch (data['type']) {
       case 'fix':
         final f = GpsFix.fromMessage(data);
         if (f == null) return;
         mockDetected = false;
+        gpsOff = false;
         lastFix = f;
         lastFixAt = DateTime.now();
         startFix ??= f;
       case 'mock':
         mockDetected = true;
+      case 'gpsOff':
+        gpsOff = true;
+      case 'gpsOn':
+        gpsOff = false;
       case 'gpsError':
         lastServerMessage = data['message'] as String?;
       case 'queue':
@@ -266,6 +303,124 @@ class LocationTracker extends ChangeNotifier {
         onStoppedByServer?.call();
     }
     notifyListeners();
+  }
+
+  /// Messages from the background service while it drives the bus to parking.
+  void _onParkingData(Map data) {
+    switch (data['type']) {
+      case 'parkingFix':
+        final f = GpsFix.fromMessage(data);
+        if (f != null) parkingFix = f;
+        final d = data['distanceM'];
+        if (d is num) parkingDistanceM = d.toDouble();
+        mockDetected = false;
+        gpsOff = false;
+      case 'parkingAck':
+        final serverM = data['distanceM'];
+        // The phone's own live distance is newer; the server's is used until the first fix.
+        if (serverM is num && parkingFix == null) parkingDistanceM = serverM.toDouble();
+        lastServerMessage = data['ok'] == false ? data['message'] as String? : null;
+      case 'mock':
+        mockDetected = true;
+      case 'gpsOff':
+        gpsOff = true;
+      case 'gpsOn':
+        gpsOff = false;
+      case 'parked':
+        parkingActive = false;
+        parkingDistanceM = 0;
+        notifyListeners();
+        onParked?.call();
+        return;
+      case 'parkingStopped':
+        parkingActive = false;
+        notifyListeners();
+        onParkingStopped?.call(data['message'] as String?);
+        return;
+    }
+    notifyListeners();
+  }
+
+  /// Starts the background service in "drive to parking" mode (after END TRIP).
+  Future<void> startParking({required int busId, required String token, required ParkingInfo target}) async {
+    await ensureReady();
+    _initService();
+    _listen();
+    parking = target;
+    parkingDistanceM = target.distanceM;
+    parkingFix = null;
+    gpsOff = false;
+    mockDetected = false;
+    lastServerMessage = null;
+
+    await FlutterForegroundTask.removeData(key: TrackingKeys.tripId); // never an "app stopped" trip
+    await FlutterForegroundTask.saveData(key: TrackingKeys.apiUrl, value: AppConfig.apiUrl);
+    await FlutterForegroundTask.saveData(key: TrackingKeys.token, value: token);
+    await FlutterForegroundTask.saveData(key: TrackingKeys.busId, value: busId);
+    await TrackingKeys.clearParking();
+    await FlutterForegroundTask.saveData(key: TrackingKeys.mode, value: TrackingKeys.modeParking);
+    await FlutterForegroundTask.saveData(key: TrackingKeys.parkingName, value: target.name);
+    if (target.latitude != null && target.longitude != null) {
+      await FlutterForegroundTask.saveData(key: TrackingKeys.parkingLat, value: target.latitude!);
+      await FlutterForegroundTask.saveData(key: TrackingKeys.parkingLng, value: target.longitude!);
+    }
+    if (target.radiusM != null) await FlutterForegroundTask.saveData(key: TrackingKeys.parkingRadius, value: target.radiusM!);
+
+    parkingActive = true;
+    notifyListeners();
+    final running = await FlutterForegroundTask.isRunningService;
+    final ServiceRequestResult result = running
+        ? await FlutterForegroundTask.restartService()
+        : await FlutterForegroundTask.startService(
+            serviceId: 4242,
+            serviceTypes: [ForegroundServiceTypes.location],
+            notificationTitle: 'BusMate: drive to parking',
+            notificationText: target.distanceM == null ? target.name : '${target.name} · ${distanceText(target.distanceM)}',
+            callback: startTrackingCallback,
+          );
+    if (result is ServiceRequestFailure) {
+      parkingActive = false;
+      await TrackingKeys.clearParking();
+      notifyListeners();
+      throw TrackingStartException('Could not start parking tracking: ${result.error}');
+    }
+  }
+
+  /// The parking service is already running (app reopened): just show what it reports.
+  void attachParking(ParkingInfo target) {
+    _listen();
+    parking = target;
+    parkingActive = true;
+    parkingDistanceM ??= target.distanceM;
+    notifyListeners();
+  }
+
+  /// Whether the background service is running in parking mode.
+  static Future<bool> parkingServiceRunning() async {
+    try {
+      if (!await FlutterForegroundTask.isRunningService) return false;
+      return await FlutterForegroundTask.getData<String>(key: TrackingKeys.mode) == TrackingKeys.modeParking;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Stops parking mode (driver gave up, or done).
+  Future<void> stopParking() async {
+    _clearParkingState();
+    try {
+      final parkingMode = await parkingServiceRunning();
+      await TrackingKeys.clearParking();
+      if (parkingMode) await FlutterForegroundTask.stopService();
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  void _clearParkingState() {
+    parking = null;
+    parkingActive = false;
+    parkingDistanceM = null;
+    parkingFix = null;
   }
 
   void _handleAck(Map r) {
@@ -299,9 +454,16 @@ class LocationTracker extends ChangeNotifier {
     await _connSub?.cancel();
     _connSub = null;
     try {
+      final running = await FlutterForegroundTask.isRunningService;
+      // Tells the service this stop is on purpose (no "app stopped" alert to the office).
+      if (running) FlutterForegroundTask.sendDataToTask(const {'type': 'ending'});
+      // Removed BEFORE stopping: the service checks it to tell END TRIP from being killed.
       await FlutterForegroundTask.removeData(key: TrackingKeys.tripId);
-      if (await FlutterForegroundTask.isRunningService) await FlutterForegroundTask.stopService();
+      await TrackingKeys.clearParking();
+      if (running) await FlutterForegroundTask.stopService();
     } catch (_) {}
+    _clearParkingState();
+    gpsOff = false;
     lastFix = null;
     lastFixAt = null;
     startFix = null;

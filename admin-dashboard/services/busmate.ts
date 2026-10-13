@@ -1,7 +1,7 @@
 // Typed wrappers around the BusMate REST API.
 import { api } from "@/lib/api";
 import type {
-  Alert, Bus, BulkStudentInput, BulkStudentResult, DashboardStats, Driver, DriverMessage, MonthlyReport, Route, Stop, Student, Trip, User, Eta, TrackData,
+  Alert, Bus, BulkStudentInput, OpsEvent, OpsEventDetail, OpsSettings, RouteSheetStop, TeamMember, TodayBoard, TripDirection, BulkStudentResult, DashboardStats, Driver, DriverMessage, MonthlyReport, Route, Stop, Student, Trip, User, Eta, TrackData,
 } from "@/types";
 
 type Body = Record<string, unknown>;
@@ -102,3 +102,32 @@ export interface SpeedSettings {
   defaultSpeedLimitKmh: number;
   buses: { id: number; bus_number: string; speed_limit_kmh: number | null }[];
 }
+
+// ---------- Transport operations ----------
+export const opsApi = {
+  /** Every bus vs the route sheet for today. */
+  today: (direction: TripDirection = "TO_COLLEGE") => api<TodayBoard>(`/ops/today?direction=${direction}`),
+  /** Admin log for one day (date "YYYY-MM-DD", default today). Paths are left out; use logDetail. */
+  logs: (q: { date?: string; busId?: number; type?: string } = {}) => {
+    const params = new URLSearchParams(Object.entries(q).filter(([, v]) => v != null && v !== "").map(([k, v]) => [k, String(v)]));
+    return api<{ day: string; logs: OpsEvent[] }>(`/ops/logs${params.toString() ? `?${params}` : ""}`);
+  },
+  logDetail: (id: number) => api<OpsEventDetail>(`/ops/logs/${id}`),
+  settings: () => api<OpsSettings>("/ops/settings"),
+  saveSettings: (body: Partial<OpsSettings>) => api<OpsSettings>("/ops/settings", { method: "PUT", body: body as Body }),
+  /** Admin: set (or clear) a bus's parking area. */
+  setParking: (busId: number, body: { name?: string | null; latitude: number; longitude: number; radiusM?: number } | { clear: true }) =>
+    api<{ bus: Bus }>(`/buses/${busId}/parking`, { method: "PUT", body: body as Body }),
+  /** Admin: save a route sheet as the route's stops (matching names keep their id). */
+  importStops: (routeId: number, stops: RouteSheetStop[], removeMissing = false) =>
+    api<{ created: number; updated: number; removed: number; keptOld: number; route: Route }>(
+      `/routes/${routeId}/stops/bulk`, { method: "POST", body: { stops, removeMissing } }),
+};
+
+export const teamApi = {
+  list: () => api<{ team: TeamMember[] }>("/team"),
+  create: (body: { name: string; email: string; phone?: string | null; password: string; role: "ADMIN" | "TRANSPORT" }) =>
+    api<{ member: TeamMember }>("/team", { method: "POST", body }),
+  update: (id: number, body: { name?: string; phone?: string | null; password?: string; is_active?: boolean; role?: "ADMIN" | "TRANSPORT" }) =>
+    api<{ member: TeamMember }>(`/team/${id}`, { method: "PUT", body }),
+};

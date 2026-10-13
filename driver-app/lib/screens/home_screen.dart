@@ -223,6 +223,11 @@ class _HomeTabState extends State<_HomeTab> with WidgetsBindingObserver {
         ])),
         const SizedBox(height: 16),
         if (trips.error != null) ...[ErrorBanner(trips.error!, onRetry: trips.loadHome), const SizedBox(height: Ui.gap)],
+        // The last trip ended outside the parking area: the bus still has to be parked.
+        if (trips.busToPark != null && trips.activeTrip == null) ...[
+          item(_ParkingCard(bus: trips.busToPark!)),
+          const SizedBox(height: 16),
+        ],
         if (trips.loading && home == null) const Padding(padding: EdgeInsets.all(48), child: Center(child: CircularProgressIndicator())),
         if (home != null && buses.isEmpty)
           Card(
@@ -354,6 +359,7 @@ class _BusCard extends StatelessWidget {
             ? ('No route', BrandColors.yellow)
             : ('Active', BrandColors.green);
     final time = route?.timeFor(direction);
+    final parking = bus.parking;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: Stack(children: [
@@ -398,9 +404,76 @@ class _BusCard extends StatelessWidget {
                   ),
                 ]),
               ),
+            if (parking != null) ...[
+              const SizedBox(height: 6),
+              Row(children: [
+                Icon(Icons.local_parking_rounded, size: 15, color: hint),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text('Parking: ${parking.name}',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: hint)),
+                ),
+              ]),
+            ],
           ]),
         ),
       ]),
+    );
+  }
+}
+
+/// "Drive to parking" reminder: the bus is still on its way to its parking area (TO_PARKING).
+class _ParkingCard extends StatefulWidget {
+  const _ParkingCard({required this.bus});
+  final BusInfo bus;
+
+  @override
+  State<_ParkingCard> createState() => _ParkingCardState();
+}
+
+class _ParkingCardState extends State<_ParkingCard> {
+  bool _busy = false;
+
+  Future<void> _continue() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    await context.read<TripProvider>().continueParking(widget.bus);
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.bus.parking?.name ?? 'the parking area';
+    return Card(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(Ui.radius),
+        side: const BorderSide(color: BrandColors.amber, width: 1.5),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            const IconTile(icon: Icons.local_parking_rounded, color: BrandColors.amber, size: 44, solid: true),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                const Text('Drive to parking', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 2),
+                Text('${widget.bus.number} is not parked yet. Park it at $name.', style: TextStyle(fontSize: 13, color: context.hint)),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: BrandColors.amber, foregroundColor: BrandColors.ink),
+            onPressed: _busy ? null : _continue,
+            icon: _busy
+                ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: BrandColors.ink))
+                : const Icon(Icons.local_parking_rounded, size: 22),
+            label: const Text('CONTINUE TO PARKING'),
+          ),
+        ]),
+      ),
     );
   }
 }

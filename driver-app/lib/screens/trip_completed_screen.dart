@@ -25,6 +25,7 @@ class TripCompletedScreen extends StatelessWidget {
     final duration = t.durationSeconds != null
         ? Duration(seconds: t.durationSeconds!)
         : (t.startTime != null && t.endTime != null ? t.endTime!.difference(t.startTime!) : Duration.zero);
+    final parking = trips.lastParking;
     final reached = t.stopsReached;
     final totalStops = t.stopsTotal;
 
@@ -41,6 +42,13 @@ class TripCompletedScreen extends StatelessWidget {
                   const Text('Trip Completed!', textAlign: TextAlign.center, style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
                   const SizedBox(height: 4),
                   Text('Great job, ${firstName.isEmpty ? 'Driver' : firstName}', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: hint)),
+                  // The bus ended the trip inside its parking area.
+                  if (parking != null && !parking.mustPark && parking.parked) ...[
+                    const SizedBox(height: 10),
+                    const Center(child: Pill(label: 'Parked ✓', color: BrandColors.green, icon: Icons.local_parking_rounded)),
+                    const SizedBox(height: 2),
+                    Text(parking.name, textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: hint)),
+                  ],
                 ]),
               ),
               const SizedBox(height: 24),

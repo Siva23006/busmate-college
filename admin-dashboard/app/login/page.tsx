@@ -125,7 +125,7 @@ export default function LoginPage() {
               </Field>
               <Button type="submit" loading={busy} className="h-10 w-full">Sign in</Button>
               <button type="button" onClick={() => setForgotOpen(true)} className="block w-full text-center text-[13px] font-semibold text-primary-text hover:underline">Forgot password?</button>
-              <p className="text-muted text-center text-xs">Only college administrators can sign in here. Drivers and students use the BusMate mobile apps.</p>
+              <p className="text-muted text-center text-xs">Only college admins and the transport team can sign in here. Drivers and students use the BusMate mobile apps.</p>
             </div>
           </form>
         </div>

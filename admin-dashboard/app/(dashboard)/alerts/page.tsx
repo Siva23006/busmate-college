@@ -1,19 +1,43 @@
 "use client";
-// Alerts: only the problems an admin must act on (SOS, breakdown, overspeed, bus offline, off route),
-// grouped day by day, plus the speed-limit settings used for overspeed alerts.
+// Alerts: only the problems an admin must act on (SOS, breakdown, overspeed, bus offline, off route,
+// running late, long stops, location off, trip not started, not parked), grouped day by day, plus the
+// speed-limit settings used for overspeed alerts.
+import Link from "next/link";
 import { useMemo, useState } from "react";
-import { BellOff, CheckCheck, CheckCircle2, ExternalLink, Gauge, MapPinOff, Siren, WifiOff, Wrench } from "lucide-react";
+import { BellOff, CheckCheck, CheckCircle2, ExternalLink, Gauge, ScrollText, Siren, WifiOff, Wrench } from "lucide-react";
 import { useAsync } from "@/hooks/useAsync";
 import { useLiveBuses } from "@/hooks/useLiveBuses";
 import { alertApi, type SpeedSettings } from "@/services/busmate";
 import { errorMessage } from "@/lib/api";
 import { alertTitle, clock, dateTime, dayLabel, localDate } from "@/lib/format";
 import type { Alert } from "@/types";
+import { useRole } from "@/components/AuthProvider";
+import { ALERT_META, TONE_TILE, logsHref, mapsLink } from "@/components/ops";
 import { Badge, Button, Card, EmptyState, ErrorBox, Field, Input, Modal, PageHeader, Segmented, TableSkeleton, cn, type Tone } from "@/components/ui";
 
-type Kind = "ALL" | "SOS" | "BREAKDOWN" | "OVERSPEED" | "BUS_OFFLINE" | "ROUTE_DEVIATION";
-const KIND_ICON: Record<string, typeof Gauge> = { OVERSPEED: Gauge, BUS_OFFLINE: WifiOff, ROUTE_DEVIATION: MapPinOff, SOS: Siren, BREAKDOWN: Wrench };
-const KIND_TONE: Record<string, Tone> = { OVERSPEED: "red", BUS_OFFLINE: "amber", ROUTE_DEVIATION: "violet", SOS: "red", BREAKDOWN: "red" };
+type Kind = "ALL" | "SOS" | "BREAKDOWN" | "OVERSPEED" | "BUS_OFFLINE" | "ROUTE_DEVIATION" | "LATE" | "LONG_STOP" | "LOCATION_OFF" | "NOT_STARTED" | "NOT_PARKED";
+const KIND_ICON: Record<string, typeof Gauge> = {
+  OVERSPEED: Gauge, BUS_OFFLINE: WifiOff, SOS: Siren, BREAKDOWN: Wrench,
+  ...Object.fromEntries(Object.entries(ALERT_META).map(([k, v]) => [k, v.icon])),
+};
+const KIND_TONE: Record<string, Tone> = {
+  OVERSPEED: "red", BUS_OFFLINE: "amber", SOS: "red", BREAKDOWN: "red",
+  ...Object.fromEntries(Object.entries(ALERT_META).map(([k, v]) => [k, v.tone])),
+};
+/** Plain title per alert type (new transport types first, then the shared list). */
+const kindTitle = (type: string) => ALERT_META[type]?.label ?? alertTitle(type);
+const KIND_FILTERS: { value: Exclude<Kind, "ALL">; label: string }[] = [
+  { value: "SOS", label: "SOS" },
+  { value: "BREAKDOWN", label: "Breakdown" },
+  { value: "OVERSPEED", label: "Overspeed" },
+  { value: "BUS_OFFLINE", label: "Bus offline" },
+  { value: "ROUTE_DEVIATION", label: "Off route" },
+  { value: "LATE", label: "Running late" },
+  { value: "LONG_STOP", label: "Stopped 10+ min" },
+  { value: "LOCATION_OFF", label: "Location off" },
+  { value: "NOT_STARTED", label: "Not started" },
+  { value: "NOT_PARKED", label: "Not parked" },
+];
 /** Emergencies get a red row, not just a red icon. */
 const EMERGENCY = new Set(["SOS", "BREAKDOWN"]);
 
@@ -32,6 +56,7 @@ export default function AlertsPage() {
   const [resolved, setResolved] = useState(false);
   const [kind, setKind] = useState<Kind>("ALL");
   const [speedOpen, setSpeedOpen] = useState(false);
+  const { isAdmin } = useRole();
   const alerts = useAsync(() => alertApi.list(resolved).then((r) => r.alerts), [resolved]);
   // New alerts arrive over Socket.IO; reload the list when one does.
   useLiveBuses(() => { if (!resolved) alerts.reload(); });
@@ -66,22 +91,18 @@ export default function AlertsPage() {
     <>
       <PageHeader
         title="Alerts"
-        subtitle="Only problems you need to act on: driver SOS, breakdowns, overspeed, bus offline and off route. Resolve an alert once it is handled."
+        subtitle="Only problems you need to act on: driver SOS, breakdowns, overspeed, bus offline, off route, running late, long stops, location off, trips not started and buses not parked. Resolve an alert once it is handled."
         actions={<>
-          <Button variant="secondary" onClick={() => setSpeedOpen(true)}><Gauge className="h-4 w-4" /> Speed limits</Button>
+          {isAdmin && <Button variant="secondary" onClick={() => setSpeedOpen(true)}><Gauge className="h-4 w-4" /> Speed limits</Button>}
           {!resolved && all.length > 0 && <Button variant="secondary" onClick={resolveAll}><CheckCheck className="h-4 w-4" /> Resolve all</Button>}
           <Segmented value={resolved ? "resolved" : "open"} onChange={(v) => setResolved(v === "resolved")}
             options={[{ value: "open", label: "Open" }, { value: "resolved", label: "Resolved" }]} />
         </>} />
 
-      <div className="mb-4">
+      <div className="-mx-4 mb-4 overflow-x-auto px-4 lg:mx-0 lg:px-0">
         <Segmented<Kind> value={kind} onChange={setKind} size="sm" options={[
           { value: "ALL", label: "All", count: all.length },
-          { value: "SOS", label: "SOS", count: counts.SOS ?? 0 },
-          { value: "BREAKDOWN", label: "Breakdown", count: counts.BREAKDOWN ?? 0 },
-          { value: "OVERSPEED", label: "Overspeed", count: counts.OVERSPEED ?? 0 },
-          { value: "BUS_OFFLINE", label: "Bus offline", count: counts.BUS_OFFLINE ?? 0 },
-          { value: "ROUTE_DEVIATION", label: "Off route", count: counts.ROUTE_DEVIATION ?? 0 },
+          ...KIND_FILTERS.map((f) => ({ value: f.value, label: f.label, count: counts[f.value] ?? 0 })),
         ]} />
       </div>
 
@@ -107,16 +128,18 @@ export default function AlertsPage() {
                   const tone = KIND_TONE[a.type] ?? "slate";
                   const emergency = EMERGENCY.has(a.type);
                   const { text, link } = splitMapLink(a.message);
+                  const pointLink = link ? null : mapsLink(a.latitude, a.longitude);
+                  const logLink = a.event_id != null ? logsHref({ date: localDate(new Date(a.created_at)), busId: a.bus_id }) : null;
                   return (
                     <div key={a.id} className={cn("flex items-start gap-3 px-4 py-3",
                       emergency && !a.resolved ? "border-l-4 border-l-red-600 bg-red-50/70 hover:bg-red-50 dark:bg-red-500/10 dark:hover:bg-red-500/15" : "hover:bg-[var(--surface-2)]")}>
                       <span className={cn("mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg",
-                        emergency ? "bg-red-600 text-white" : tone === "red" ? "bg-red-500/10 text-red-600" : tone === "amber" ? "bg-amber-500/15 text-amber-600" : "bg-violet-500/10 text-violet-600")}>
+                        emergency ? "bg-red-600 text-white" : TONE_TILE[tone])}>
                         <Icon className="h-4 w-4" />
                       </span>
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className={cn("text-[13px] font-semibold", emergency && "text-red-700 dark:text-red-300")}>{alertTitle(a.type)}</span>
+                          <span className={cn("text-[13px] font-semibold", emergency && "text-red-700 dark:text-red-300")}>{kindTitle(a.type)}</span>
                           {a.bus_number && <Badge tone="slate">{a.bus_number}</Badge>}
                           {a.severity === "CRITICAL" && !a.resolved && <Badge tone="red" dot pulse>Critical</Badge>}
                         </div>
@@ -126,6 +149,20 @@ export default function AlertsPage() {
                             className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-red-700 underline-offset-2 hover:underline dark:text-red-300">
                             <ExternalLink className="h-3.5 w-3.5" /> Open location
                           </a>
+                        )}
+                        {(pointLink || logLink) && (
+                          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold">
+                            {pointLink && (
+                              <a href={pointLink} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-primary-text underline-offset-2 hover:underline">
+                                <ExternalLink className="h-3.5 w-3.5" /> Open location
+                              </a>
+                            )}
+                            {logLink && (
+                              <Link href={logLink} className="inline-flex items-center gap-1 text-primary-text underline-offset-2 hover:underline">
+                                <ScrollText className="h-3.5 w-3.5" /> View in Trip logs
+                              </Link>
+                            )}
+                          </div>
                         )}
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1.5">

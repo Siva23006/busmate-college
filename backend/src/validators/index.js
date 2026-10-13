@@ -172,8 +172,75 @@ const chooseBus = z.object({ busId: id });
 
 const trackQuery = z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() });
 
+// ---------- Transport operations ----------
+const hhmm = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Use HH:MM');
+const trackingSignal = z.object({
+  busId: id,
+  tripId: id.optional().nullable(),
+  kind: z.enum(['GPS_OFF', 'GPS_ON', 'APP_STOPPED']),
+  latitude: lat.optional().nullable(),
+  longitude: lng.optional().nullable(),
+});
+const parkingPoint = z.object({
+  busId: id,
+  latitude: lat,
+  longitude: lng,
+  accuracy: z.coerce.number().min(0).max(100000).nullable().optional(),
+  speed: z.coerce.number().min(0).max(100).nullable().optional(),
+  heading: z.coerce.number().min(0).max(360).nullable().optional(),
+  timestamp: z.union([z.coerce.number(), z.string()]).optional(),
+});
+const busOnly = z.object({ busId: id });
+const todayQuery = z.object({ direction: direction.optional() });
+const logsQuery = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  busId: id.optional(),
+  type: z.string().regex(/^[A-Z_]{2,30}$/).optional(),
+});
+const parkingSet = z.union([
+  z.object({ clear: z.literal(true) }),
+  z.object({
+    clear: z.literal(false).optional(),
+    name: optText(100),
+    latitude: lat,
+    longitude: lng,
+    radiusM: z.coerce.number().int().min(30).max(2000).optional(),
+  }),
+]);
+const teamCreate = z.object({
+  name: text(),
+  email,
+  phone: optText(30),
+  password,
+  role: z.enum(['ADMIN', 'TRANSPORT']),
+});
+const teamUpdate = z.object({
+  name: text().optional(),
+  phone: optText(30),
+  password: password.optional(),
+  is_active: z.boolean().optional(),
+  role: z.enum(['ADMIN', 'TRANSPORT']).optional(),
+});
+const bulkStops = z.object({
+  stops: z.array(z.object({
+    stop_name: text(100),
+    latitude: lat,
+    longitude: lng,
+    estimated_time: hhmm.optional().nullable(),
+    geofence_radius: z.coerce.number().int().min(10).max(2000).optional().nullable(),
+  })).min(1).max(200),
+  removeMissing: z.boolean().optional(),
+});
+const opsSettings = z.object({
+  lateAlertMinutes: z.coerce.number().int().min(3).max(60).optional(),
+  longStopMinutes: z.coerce.number().int().min(3).max(60).optional(),
+  offRouteAlertKm: z.coerce.number().min(0.5).max(20).optional(),
+  offRouteAlertEvening: z.boolean().optional(),
+});
+
 module.exports = {
   trackQuery,
+  trackingSignal, parkingPoint, busOnly, todayQuery, logsQuery, parkingSet, teamCreate, teamUpdate, bulkStops, opsSettings,
   idParam, login, forgotPassword, changePassword, register,
   busCreate, busUpdate,
   routeCreate, routeUpdate, stopCreate, stopUpdate, stopReorder, stopsQuery,

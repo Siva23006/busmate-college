@@ -188,6 +188,18 @@ async function monthlyReport(req, res) {
           AND (created_at AT TIME ZONE $2)::date >= $1::date
           AND (created_at AT TIME ZONE $2)::date < ($1::date + INTERVAL '1 month')
         GROUP BY bus_id
+     ), e AS (
+       SELECT bus_id,
+              count(*) FILTER (WHERE type = 'ROUTE_CHANGE')::int AS route_changes,
+              count(*) FILTER (WHERE type = 'LONG_STOP')::int AS long_stops,
+              count(*) FILTER (WHERE type = 'LATE')::int AS late_trips,
+              count(*) FILTER (WHERE type = 'LOCATION_OFF')::int AS location_off,
+              count(*) FILTER (WHERE type = 'NOT_STARTED')::int AS not_started,
+              count(*) FILTER (WHERE type = 'NOT_PARKED')::int AS not_parked
+         FROM trip_events
+        WHERE (started_at AT TIME ZONE $2)::date >= $1::date
+          AND (started_at AT TIME ZONE $2)::date < ($1::date + INTERVAL '1 month')
+        GROUP BY bus_id
      )
      SELECT b.id AS bus_id, b.bus_number,
             count(t.id)::int AS trips,
@@ -202,11 +214,18 @@ async function monthlyReport(req, res) {
             COALESCE(max(a.offline), 0)::int AS offline,
             COALESCE(max(a.off_route), 0)::int AS off_route,
             COALESCE(max(a.emergencies), 0)::int AS emergencies,
-            COALESCE(max(m.delays), 0)::int AS delay_messages
+            COALESCE(max(m.delays), 0)::int AS delay_messages,
+            COALESCE(max(e.route_changes), 0)::int AS route_changes,
+            COALESCE(max(e.long_stops), 0)::int AS long_stops,
+            COALESCE(max(e.late_trips), 0)::int AS late_trips,
+            COALESCE(max(e.location_off), 0)::int AS location_off,
+            COALESCE(max(e.not_started), 0)::int AS not_started,
+            COALESCE(max(e.not_parked), 0)::int AS not_parked
        FROM buses b
        LEFT JOIN t ON t.bus_id = b.id
        LEFT JOIN a ON a.bus_id = b.id
        LEFT JOIN m ON m.bus_id = b.id
+       LEFT JOIN e ON e.bus_id = b.id
       GROUP BY b.id, b.bus_number
       ORDER BY b.bus_number`,
     [start, tz],
@@ -221,6 +240,8 @@ async function monthlyReport(req, res) {
     trips: sum('trips'), completed: sum('completed'), distance_km: Math.round(sum('distance_km') * 10) / 10,
     late_starts: sum('late_starts'), overspeed: sum('overspeed'), offline: sum('offline'),
     off_route: sum('off_route'), emergencies: sum('emergencies'), delay_messages: sum('delay_messages'),
+    route_changes: sum('route_changes'), long_stops: sum('long_stops'), late_trips: sum('late_trips'),
+    location_off: sum('location_off'), not_started: sum('not_started'), not_parked: sum('not_parked'),
     on_time_pct: scheduled ? Math.round(((scheduled - sum('late_starts')) / scheduled) * 100) : null,
   };
   res.json({ month, timeZone: tz, lateAfterMinutes: 5, totals, buses });

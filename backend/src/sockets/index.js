@@ -65,7 +65,7 @@ function initSockets(httpServer) {
   io.on('connection', (socket) => {
     const { user } = socket;
     socket.join(`user:${user.id}`);
-    if (user.role === 'ADMIN') socket.join('admins');
+    if (user.role === 'ADMIN' || user.role === 'TRANSPORT') socket.join('admins');
 
     socket.on('bus:subscribe', handler(socket, { schema: v.chooseBus }, async ({ busId }) => {
       socket.join(`bus:${busId}`);

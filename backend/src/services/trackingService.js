@@ -14,6 +14,7 @@ const realtime = require('./realtime');
 const alertService = require('./alertService');
 const settingsService = require('./settingsService');
 const notificationService = require('./notificationService');
+const opsService = require('./opsService');
 
 const latestEta = new Map(); // busId -> last computed ETA (served by GET /api/buses/:id/eta)
 
@@ -63,6 +64,7 @@ async function processLocation(user, payload) {
   await locationModel.insertHistory(loc, reliable);
   const outOfOrder = timestamp.getTime() < state.lastTimestamp;
 
+  state.gpsOffSignalled = false;
   if (state.offline) {
     state.offline = false;
     await db.query(`UPDATE buses SET status = 'ACTIVE' WHERE id = $1 AND status = 'OFFLINE'`, [trip.bus_id]);
@@ -140,13 +142,7 @@ async function processLocation(user, payload) {
     state.lastAlong = eta.along;
     latestEta.set(String(trip.bus_id), eta);
 
-    // Route deviation
-    if (eta.offRouteMeters > env.ROUTE_DEVIATION_M && geometry.poly.points.length >= 2) {
-      alertService.raise({
-        busId: trip.bus_id, tripId: trip.id, type: 'ROUTE_DEVIATION', severity: 'WARNING',
-        message: `${trip.bus_number}: route deviation detected (${eta.offRouteMeters} m off route).`,
-      }).catch(() => {});
-    }
+    // Route changes, long stops and late running are handled by opsService (below).
 
     // 10. Approaching notifications (once per stop per trip)
     for (const s of eta.stops) {
@@ -201,6 +197,9 @@ async function processLocation(user, payload) {
 
   state.lastReliable = { latitude: loc.latitude, longitude: loc.longitude, timestamp: timestamp.toISOString() };
 
+  // Transport rules: route change log + 2 km alert (morning), long stop, late vs route sheet.
+  const late = await opsService.onPoint({ state, trip, loc, eta, geometry, direction });
+
   // 9. Broadcast
   const message = {
     busId: Number(trip.bus_id),
@@ -220,6 +219,10 @@ async function processLocation(user, payload) {
     atStopId: state.insideStopId ? Number(state.insideStopId) : null,
     start: state.start, // where this trip started: shown as the START pin on every map
     speedLimitKmh: limit,
+    // Morning only: minutes behind the route sheet at the next timed stop (negative = early).
+    lateMinutes: late ? late.lateMinutes : null,
+    lateStopName: late ? late.stopName : null,
+    offRoute: !!(state.dev && state.dev.active),
     eta,
   };
   realtime.toBusAndAdmins(trip.bus_id, 'bus:location', message);

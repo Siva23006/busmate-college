@@ -2,7 +2,7 @@
 // Monthly report: trips, on-time starts, late starts, distance and safety events per bus.
 // Download as CSV (opens in Excel) or print / save as PDF. Data: GET /reports/monthly?month=YYYY-MM.
 import { useMemo, useState } from "react";
-import { AlarmClock, CheckCircle2, FileBarChart, FileSpreadsheet, Gauge, History, Printer, Route as RouteIcon, Siren } from "lucide-react";
+import { AlarmClock, CheckCircle2, FileBarChart, FileSpreadsheet, Gauge, History, LocateOff, Printer, Route as RouteIcon, Shuffle, Siren } from "lucide-react";
 import { useAsync } from "@/hooks/useAsync";
 import { reportApi } from "@/services/busmate";
 import { downloadCsv } from "@/lib/csv";
@@ -18,6 +18,8 @@ function monthLabel(month: string): string {
   return new Date(y, m - 1, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 }
 
+/** New transport counts may be missing on older servers. */
+const n0 = (v: number | null | undefined) => v ?? 0;
 const pct = (v: number | null | undefined) => (v == null ? "-" : `${Math.round(v)}%`);
 const num1 = (v: number | null | undefined) => (v == null ? "-" : (Math.round(v * 10) / 10).toLocaleString());
 const pctTone = (v: number | null): Tone => (v == null ? "slate" : v >= 90 ? "green" : v >= 75 ? "amber" : "red");
@@ -51,16 +53,19 @@ export default function ReportsPage() {
   function exportCsv() {
     if (!data) return;
     const head = ["Bus", "Trips", "Completed", "Morning trips", "Evening trips", "Scheduled (with start time)", "On-time %",
-      `Late starts (> ${late} min)`, "Avg trip (min)", "Distance (km)", "Overspeed", "Offline", "Off route", "Emergencies (SOS/breakdown)", "Delay messages"];
+      `Late starts (> ${late} min)`, "Avg trip (min)", "Distance (km)", "Overspeed", "Offline", "Off route", "Emergencies (SOS/breakdown)", "Delay messages",
+      "Route changes", "Long stops", "Late trips", "Location off", "Not started", "Not parked"];
     const rows: unknown[][] = buses.map((b) => [
       b.bus_number, b.trips, b.completed, b.morning_trips, b.evening_trips, b.scheduled,
       b.on_time_pct == null ? "" : Math.round(b.on_time_pct), b.late_starts,
       b.avg_minutes == null ? "" : Math.round(b.avg_minutes), Math.round(b.distance_km * 10) / 10,
       b.overspeed, b.offline, b.off_route, b.emergencies, b.delay_messages,
+      n0(b.route_changes), n0(b.long_stops), n0(b.late_trips), n0(b.location_off), n0(b.not_started), n0(b.not_parked),
     ]);
     if (t) {
       rows.push(["All buses", t.trips, t.completed, "", "", "", t.on_time_pct == null ? "" : Math.round(t.on_time_pct), t.late_starts,
-        "", Math.round(t.distance_km * 10) / 10, t.overspeed, t.offline, t.off_route, t.emergencies, t.delay_messages]);
+        "", Math.round(t.distance_km * 10) / 10, t.overspeed, t.offline, t.off_route, t.emergencies, t.delay_messages,
+        n0(t.route_changes), n0(t.long_stops), n0(t.late_trips), n0(t.location_off), n0(t.not_started), n0(t.not_parked)]);
     }
     downloadCsv(`busmate-report-${data.month}.csv`, [
       [`BusMate monthly report · ${monthLabel(data.month)}`],
@@ -71,7 +76,8 @@ export default function ReportsPage() {
     ]);
   }
 
-  const hasData = !!t && (t.trips > 0 || buses.some((b) => b.trips > 0 || b.overspeed || b.offline || b.off_route || b.emergencies));
+  const hasData = !!t && (t.trips > 0 || buses.some((b) => b.trips > 0 || b.overspeed || b.offline || b.off_route || b.emergencies
+    || n0(b.route_changes) || n0(b.long_stops) || n0(b.late_trips) || n0(b.location_off) || n0(b.not_started) || n0(b.not_parked)));
 
   return (
     <>
@@ -105,14 +111,20 @@ export default function ReportsPage() {
             <Kpi delay={4} label="Overspeed" value={t.overspeed.toLocaleString()} hint={`${t.offline} offline · ${t.off_route} off route`} icon={Gauge} tone={t.overspeed ? "red" : "green"} />
             <Kpi delay={5} label="Emergencies" value={t.emergencies.toLocaleString()} hint={`SOS / breakdown · ${t.delay_messages} delay msgs`} icon={Siren} tone={t.emergencies ? "red" : "green"} />
           </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Kpi delay={6} label="Late trips" value={n0(t.late_trips).toLocaleString()} hint={`Behind the route sheet · ${n0(t.not_started)} not started`} icon={AlarmClock} tone={n0(t.late_trips) ? "amber" : "green"} />
+            <Kpi delay={7} label="Route changes" value={n0(t.route_changes).toLocaleString()} hint={`Left the route · ${n0(t.long_stops)} long stops`} icon={Shuffle} tone={n0(t.route_changes) ? "violet" : "green"} />
+            <Kpi delay={8} label="Location off" value={n0(t.location_off).toLocaleString()} hint={`GPS / app off · ${n0(t.not_parked)} not parked`} icon={LocateOff} tone={n0(t.location_off) ? "red" : "green"} />
+          </div>
 
           {!hasData ? (
             <Card><EmptyState icon={FileBarChart} title={`No trips in ${monthLabel(month)}`} text="Pick another month above. Real trips appear here once drivers run them in the Driver app." /></Card>
           ) : (
             <>
-              <Card delay={6} className="print-avoid-break">
+              <Card delay={9} className="print-avoid-break">
                 <CardHeader title="Buses" subtitle="Trips (M/E) = morning / evening runs. Avg trip = start to end." />
-                <Table head={["Bus", "Trips (M/E)", "On-time %", "Late starts", "Avg trip min", "Distance km", "Overspeed", "Offline", "Off route", "Emergencies", "Delays"]}>
+                <Table head={["Bus", "Trips (M/E)", "On-time %", "Late starts", "Avg trip min", "Distance km", "Overspeed", "Offline", "Off route", "Emergencies", "Delays",
+                  "Route changes", "Long stops", "Late trips", "Location off", "Not started", "Not parked"]}>
                   {buses.map((b) => (
                     <tr key={b.bus_id} className="hover:bg-[var(--surface-2)]">
                       <Td className="font-semibold">{b.bus_number}</Td>
@@ -126,6 +138,12 @@ export default function ReportsPage() {
                       <Td className="num">{b.off_route}</Td>
                       <Td className={cn("num", b.emergencies > 0 && "font-semibold text-red-600")}>{b.emergencies}</Td>
                       <Td className="num">{b.delay_messages}</Td>
+                      <Td className={cn("num", n0(b.route_changes) > 0 && "font-semibold text-violet-600 dark:text-violet-400")}>{n0(b.route_changes)}</Td>
+                      <Td className="num">{n0(b.long_stops)}</Td>
+                      <Td className={cn("num", n0(b.late_trips) > 0 && "font-semibold text-amber-600")}>{n0(b.late_trips)}</Td>
+                      <Td className={cn("num", n0(b.location_off) > 0 && "font-semibold text-red-600")}>{n0(b.location_off)}</Td>
+                      <Td className={cn("num", n0(b.not_started) > 0 && "font-semibold text-red-600")}>{n0(b.not_started)}</Td>
+                      <Td className="num">{n0(b.not_parked)}</Td>
                     </tr>
                   ))}
                   <tr className="bg-[var(--surface-2)] font-semibold">
@@ -140,11 +158,17 @@ export default function ReportsPage() {
                     <Td className="num">{t.off_route}</Td>
                     <Td className="num">{t.emergencies}</Td>
                     <Td className="num">{t.delay_messages}</Td>
+                    <Td className="num">{n0(t.route_changes)}</Td>
+                    <Td className="num">{n0(t.long_stops)}</Td>
+                    <Td className="num">{n0(t.late_trips)}</Td>
+                    <Td className="num">{n0(t.location_off)}</Td>
+                    <Td className="num">{n0(t.not_started)}</Td>
+                    <Td className="num">{n0(t.not_parked)}</Td>
                   </tr>
                 </Table>
               </Card>
 
-              <Card delay={7} className="print-avoid-break">
+              <Card delay={10} className="print-avoid-break">
                 <CardHeader title="On-time starts per bus" subtitle={`Share of trips that started within ${late} min of the route time`} />
                 <div className="space-y-2.5 px-4 py-4">
                   {buses.map((b, i) => {

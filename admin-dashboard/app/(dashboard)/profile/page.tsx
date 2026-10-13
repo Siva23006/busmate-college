@@ -2,7 +2,7 @@
 // My profile: the signed-in admin's own name, email and phone (GET/PUT /me), password, theme and logout.
 import { useEffect, useState, type FormEvent } from "react";
 import { CalendarDays, KeyRound, LogOut, Mail, Palette, Phone, ShieldCheck, UserRound } from "lucide-react";
-import { useAuth } from "@/components/AuthProvider";
+import { roleLabel, useAuth } from "@/components/AuthProvider";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ChangePasswordForm } from "@/components/PasswordForms";
 import { meApi } from "@/services/busmate";
@@ -65,14 +65,14 @@ export default function ProfilePage() {
 
   return (
     <>
-      <PageHeader title="My profile" subtitle="Your own administrator account: name, contact details, password and theme." />
+      <PageHeader title="My profile" subtitle="Your own account: name, contact details, password and theme." />
       <div className="grid gap-4 lg:grid-cols-[320px_minmax(0,1fr)]">
         <div className="space-y-4">
           <Card delay={0} className="p-5 text-[13px]">
             <div className="flex flex-col items-center text-center">
               <span className="grid h-20 w-20 place-items-center rounded-full bg-gradient-to-br from-primary to-indigo-500 text-2xl font-bold text-white shadow-[var(--shadow-md)]">{initials}</span>
               <div className="mt-3 text-lg font-bold tracking-tight">{name}</div>
-              <div className="mt-1.5"><Badge tone="blue"><ShieldCheck className="h-3 w-3" /> Administrator</Badge></div>
+              <div className="mt-1.5"><Badge tone="blue"><ShieldCheck className="h-3 w-3" /> {roleLabel(user?.role)}</Badge></div>
             </div>
             <div className="mt-4 space-y-2 border-t border-[var(--border)] pt-3">
               <div className="flex items-center gap-2.5"><Mail className="text-subtle h-3.5 w-3.5" /><span className="truncate">{shown?.email || <span className="text-muted">No email</span>}</span></div>

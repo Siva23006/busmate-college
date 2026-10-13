@@ -12,6 +12,7 @@ import '../theme/app_theme.dart';
 import '../utils/accuracy.dart';
 import '../utils/format.dart';
 import '../widgets/common.dart';
+import '../widgets/gps_off_banner.dart';
 import '../widgets/route_timeline.dart';
 import '../widgets/trip_actions.dart';
 import '../widgets/trip_map.dart';
@@ -46,7 +47,9 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
       await trips.resumeTracking();
       if (mounted) setState(() => _resumeError = null);
     } on TrackingStartException catch (e) {
-      if (mounted) setState(() => _resumeError = e.message);
+      // Location switched off: the red banner below says so (and retries when it comes back on).
+      final gpsOff = e.canOpenSettings && !e.isAppSettings;
+      if (mounted) setState(() => _resumeError = gpsOff ? null : e.message);
     }
   }
 
@@ -246,6 +249,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
         ),
         padding: const EdgeInsets.fromLTRB(Ui.pad, 14, Ui.pad, 12),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          GpsOffBanner(reportedOff: t.gpsOff, onTurnedOn: _resume),
           if (_resumeError != null) ...[ErrorBanner(_resumeError!, onRetry: _resume), const SizedBox(height: 8)],
           if (t.mockDetected) ...[
             const ErrorBanner('A fake (mock) GPS app is active. BusMate will not send fake locations. Turn it off in Developer options.'),

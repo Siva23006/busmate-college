@@ -7,6 +7,7 @@ import 'providers/trip_provider.dart';
 import 'screens/active_trip_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/parking_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/trip_completed_screen.dart';
 import 'theme/app_theme.dart';
@@ -91,6 +92,8 @@ class _RootGateState extends State<RootGate> {
       screen = const LoginScreen(key: ValueKey('login'));
     } else if (trips.activeTrip != null) {
       screen = const ActiveTripScreen(key: ValueKey('active'));
+    } else if (trips.parkingTarget != null) {
+      screen = const ParkingScreen(key: ValueKey('parking'));
     } else if (trips.lastCompleted != null) {
       screen = const TripCompletedScreen(key: ValueKey('completed'));
     } else {

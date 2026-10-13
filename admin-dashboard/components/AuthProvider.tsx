@@ -3,7 +3,16 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import { useRouter } from "next/navigation";
 import { ApiError, tokenStore } from "@/lib/api";
 import { authApi } from "@/services/busmate";
-import type { User } from "@/types";
+import type { Role, User } from "@/types";
+
+/** Roles that may use this portal. TRANSPORT = transport team (tracking, alerts, logs, reports; no editing). */
+const PORTAL_ROLES: Role[] = ["ADMIN", "TRANSPORT"];
+export const canUsePortal = (role: Role | string | null | undefined) => PORTAL_ROLES.includes(role as Role);
+export const isAdminRole = (role: Role | string | null | undefined) => role === "ADMIN";
+/** "Admin" / "Transport team". */
+export function roleLabel(role: Role | string | null | undefined): string {
+  return role === "TRANSPORT" ? "Transport team" : role === "ADMIN" ? "Admin" : String(role ?? "");
+}
 
 interface AuthState {
   user: User | null;
@@ -35,7 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!tokenStore.get()) { setReady(true); return () => window.removeEventListener("busmate:logout", onLogout); }
     authApi.me()
       .then(({ user }) => {
-        if (user.role !== "ADMIN") { tokenStore.clear(); return; }
+        if (!canUsePortal(user.role)) { tokenStore.clear(); return; }
         setUser(user);
       })
       .catch(() => { /* 401 handled by api(); network errors keep the user on the login page */ })
@@ -45,14 +54,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (identifier: string, password: string) => {
     const { token, user } = await authApi.login(identifier, password);
-    if (user.role !== "ADMIN") throw new ApiError(403, "FORBIDDEN", "Only college administrators can use the dashboard.");
+    if (!canUsePortal(user.role)) {
+      throw new ApiError(403, "FORBIDDEN", user.role === "DRIVER" || user.role === "STUDENT"
+        ? "This is a driver / student account. Please use the BusMate mobile app. Only admins and the transport team can sign in here."
+        : "Only admins and the transport team can sign in here.");
+    }
     tokenStore.set(token);
     setUser(user);
   }, []);
 
   const refresh = useCallback(async () => {
     const { user } = await authApi.me();
-    if (user.role === "ADMIN") setUser(user);
+    if (canUsePortal(user.role)) setUser(user);
   }, []);
 
   const updateUser = useCallback((next: User) => {
@@ -66,4 +79,11 @@ export function useAuth() {
   const ctx = useContext(AuthContext);
   if (!ctx) throw new Error("useAuth must be used inside AuthProvider");
   return ctx;
+}
+
+/** The signed-in user's role: { role, isAdmin, isTransport, label }. */
+export function useRole() {
+  const { user } = useAuth();
+  const role = user?.role ?? null;
+  return { role, isAdmin: isAdminRole(role), isTransport: role === "TRANSPORT", label: roleLabel(role) };
 }

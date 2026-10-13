@@ -5,6 +5,7 @@ const db = require('./config/db');
 const { initSockets } = require('./sockets');
 const notificationService = require('./services/notificationService');
 const offlineMonitor = require('./services/offlineMonitor');
+const opsService = require('./services/opsService');
 const { runMigrations } = require('./config/migrations');
 
 async function main() {
@@ -28,6 +29,7 @@ async function main() {
   const server = http.createServer(app);
   initSockets(server);
   offlineMonitor.start();
+  opsService.start(); // not-started trips, parking checks (every minute)
 
   // 0.0.0.0 so phones on the same Wi-Fi can reach the laptop.
   server.listen(env.PORT, '0.0.0.0', () => {

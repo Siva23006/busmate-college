@@ -1,4 +1,5 @@
-export type Role = "ADMIN" | "DRIVER" | "STUDENT";
+/** TRANSPORT = transport team: tracking, alerts, logs, reports; cannot edit buses, routes or people. */
+export type Role = "ADMIN" | "TRANSPORT" | "DRIVER" | "STUDENT";
 export type BusStatus = "ACTIVE" | "INACTIVE" | "MAINTENANCE" | "OFFLINE";
 export type TripStatus = "SCHEDULED" | "ACTIVE" | "COMPLETED" | "CANCELLED";
 export type Severity = "INFO" | "WARNING" | "CRITICAL";
@@ -44,7 +45,17 @@ export interface Bus {
   heading: number | null;
   location_time: string | null;
   location_is_simulation: boolean | null;
+  /** Where this bus must be parked (null = not set). */
+  parking_name?: string | null;
+  parking_latitude?: number | null;
+  parking_longitude?: number | null;
+  parking_radius_m?: number | null;
+  parking_state?: ParkingState | null;
+  parking_state_at?: string | null;
 }
+
+/** PARKED: inside its parking area · TO_PARKING: driving there after a trip · NOT_PARKED: left outside. */
+export type ParkingState = "PARKED" | "TO_PARKING" | "NOT_PARKED";
 
 export interface Stop {
   id: number;
@@ -142,6 +153,126 @@ export interface Alert {
   message: string;
   resolved: boolean;
   created_at: string;
+  /** Where it happened (for "Open location"). */
+  latitude?: number | null;
+  longitude?: number | null;
+  event_id?: number | null;
+}
+
+// ---------- Transport operations (/ops/*) ----------
+/**
+ * Admin log entry types:
+ * ROUTE_CHANGE (bus left its route; details.path = road taken), LONG_STOP, LATE, NOT_STARTED,
+ * LOCATION_OFF (details.reason GPS_OFF | APP_STOPPED | NO_UPDATES), PARKED, NOT_PARKED.
+ */
+export type OpsEventType = "ROUTE_CHANGE" | "LONG_STOP" | "LATE" | "NOT_STARTED" | "LOCATION_OFF" | "PARKED" | "NOT_PARKED" | string;
+
+export interface OpsEvent {
+  id: number;
+  trip_id: number | null;
+  bus_id: number;
+  bus_number: string;
+  route_name?: string | null;
+  driver_name?: string | null;
+  type: OpsEventType;
+  direction: TripDirection | null;
+  started_at: string;
+  ended_at: string | null;
+  latitude: number | null;
+  longitude: number | null;
+  end_latitude: number | null;
+  end_longitude: number | null;
+  message: string | null;
+  /** ROUTE_CHANGE: { maxOffMeters, distanceMeters, nearStop, backNear, path? } · LONG_STOP: { minutes, nearStop }
+   *  LATE: { maxLateMinutes, stopName, scheduledAt, expectedAt } · LOCATION_OFF: { reason } · NOT_PARKED: { distanceM, reason } */
+  details: Record<string, unknown> & { path?: [number, number][] };
+  /** Number of points in details.path (the list endpoint leaves the path out). */
+  path_points?: number;
+  alerted: boolean;
+  created_at: string;
+}
+
+export interface OpsEventDetail {
+  event: OpsEvent & { route_id: number | null };
+  route: { id: number; name: string; path: [number, number][] | null; stops: { id: number; name: string; latitude: number; longitude: number; order: number }[] } | null;
+}
+
+export interface TodayStop {
+  id: number;
+  name: string;
+  order: number;
+  /** Route sheet time (morning only). */
+  scheduledAt: string | null;
+  arrivedAt: string | null;
+  expectedAt: string | null;
+  passed: boolean;
+  /** + late / - early vs the route sheet, using actual (or expected) time. */
+  lateMinutes: number | null;
+}
+
+export interface TodayBus {
+  busId: number;
+  busNumber: string;
+  status: BusStatus;
+  routeId: number;
+  routeName: string | null;
+  driverName: string | null;
+  driverPhone: string | null;
+  /** Route's morning / evening time today. */
+  scheduledStart: string | null;
+  trip: { id: number; status: TripStatus; startTime: string; endTime: string | null; isSimulation: boolean } | null;
+  startLateMinutes: number | null;
+  /** Running trip: minutes behind the route sheet at the next timed stop. Finished: at the last reached stop. */
+  lateMinutes: number | null;
+  lateStopName: string | null;
+  lastLocation: { latitude: number; longitude: number; time: string | null } | null;
+  parking: { name: string | null; latitude: number; longitude: number; radiusM: number; state: ParkingState | null; stateAt: string | null } | null;
+  counts: { routeChanges: number; longStops: number; locationOff: number; late: number; notStarted: number; notParked: number };
+  stops: TodayStop[];
+}
+
+export interface TodayBoard {
+  day: string;
+  direction: TripDirection;
+  timeZone: string;
+  settings: OpsSettings;
+  buses: TodayBus[];
+}
+
+export interface OpsSettings {
+  lateAlertMinutes: number;
+  longStopMinutes: number;
+  offRouteAlertKm: number;
+  offRouteAlertEvening: boolean;
+}
+
+export interface TeamMember {
+  id: number;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  role: "ADMIN" | "TRANSPORT";
+  is_active: boolean;
+  created_at: string;
+}
+
+export interface ParkingInfo {
+  required?: boolean;
+  parked?: boolean;
+  name: string;
+  latitude: number;
+  longitude: number;
+  radiusM: number;
+  distanceM: number | null;
+}
+
+/** One line of a route sheet, ready to save. */
+export interface RouteSheetStop {
+  stop_name: string;
+  latitude: number;
+  longitude: number;
+  /** Morning reach time "HH:MM". */
+  estimated_time?: string | null;
 }
 
 export interface EtaStop {
@@ -310,3 +441,18 @@ export interface MonthlyReport {
   totals: MonthlyReportTotals;
   buses: MonthlyReportBus[];
 }
+
+// ---------- Monthly report: transport counts (added with /ops; merged into the interfaces above) ----------
+/** Per bus and in totals: Trip-log counts for the month. Optional so older servers still type-check. */
+export interface MonthlyOpsCounts {
+  route_changes?: number;
+  long_stops?: number;
+  late_trips?: number;
+  location_off?: number;
+  not_started?: number;
+  not_parked?: number;
+}
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface MonthlyReportTotals extends MonthlyOpsCounts {}
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+export interface MonthlyReportBus extends MonthlyOpsCounts {}

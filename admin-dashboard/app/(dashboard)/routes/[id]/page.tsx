@@ -2,12 +2,13 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { AlertTriangle, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, ArrowUpDown, CheckCircle2, Moon, MousePointerClick, Pencil, RefreshCw, Sun, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, ArrowUpDown, CheckCircle2, ClipboardList, FileUp, Moon, MousePointerClick, Pencil, Printer, RefreshCw, Sun, Trash2 } from "lucide-react";
 import { useAsync } from "@/hooks/useAsync";
+import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { routeApi, stopApi, type RoadRoute } from "@/services/busmate";
 import { errorMessage } from "@/lib/api";
 import { timeOfDay, tripEnds } from "@/lib/format";
-import type { Stop } from "@/types";
+import type { Route, Stop } from "@/types";
 import { FitBounds, GeofenceCircle, MapView, PinMarker, Polyline, StopMarker, routeLine, type LatLng } from "@/components/MapView";
 import { Badge, Button, Card, DemoBadge, ErrorBox, Field, Input, Modal, PageHeader, RouteDash, Skeleton } from "@/components/ui";
 
@@ -18,6 +19,7 @@ export default function RouteDetailPage() {
   const params = useParams<{ id: string }>();
   const id = Number(params.id);
   const router = useRouter();
+  const isAdmin = useIsAdmin();
   const route = useAsync(() => routeApi.get(id).then((r) => r.route), [id]);
   const [editingStop, setEditingStop] = useState<Stop | null>(null);
   const [stopOpen, setStopOpen] = useState(false);
@@ -52,6 +54,7 @@ export default function RouteDetailPage() {
   if (looksReversed) checks.push(`The stops look reversed: the first stop is "${firstStop}" and the last is "${lastStop}". Stops must be in morning order (home area first, college last).`);
 
   function onMapClick(p: LatLng) {
+    if (!isAdmin) return;
     setPicked(p);
     setForm((f) => ({ ...f, latitude: p.lat.toFixed(6), longitude: p.lng.toFixed(6) }));
     if (!stopOpen) { setEditingStop(null); setForm({ ...emptyStop, latitude: p.lat.toFixed(6), longitude: p.lng.toFixed(6) }); setStopOpen(true); }
@@ -139,14 +142,19 @@ export default function RouteDetailPage() {
   return (
     <>
       <Link href="/routes" className="text-muted mb-2 inline-flex items-center gap-1 text-xs font-medium hover:text-[var(--text)]"><ArrowLeft className="h-3.5 w-3.5" /> All routes</Link>
-      <PageHeader title={r.route_name} subtitle={`Morning ${morning.from} → ${morning.to} · Evening ${evening.from} → ${evening.to}. Click the map to add stops; drivers and students see these names and times.`}
+      <PageHeader title={r.route_name} subtitle={`Morning ${morning.from} → ${morning.to} · Evening ${evening.from} → ${evening.to}. ${isAdmin ? "Click the map to add stops; d" : "D"}rivers and students see these names and times.`}
         actions={<>
           {r.is_demo && <DemoBadge />}
           <Badge tone={r.active ? "green" : "slate"} dot>{r.active ? "Active" : "Disabled"}</Badge>
-<Button variant="secondary" loading={regenerating} disabled={stops.length < 2} onClick={regenerateRoad}><RefreshCw className="h-3.5 w-3.5" /> Regenerate road route</Button>
-          <Button variant="secondary" onClick={openEditRoute}><Pencil className="h-3.5 w-3.5" /> Edit route & times</Button>
-          <Button variant="secondary" onClick={() => saveRoute({ active: !r.active })}>{r.active ? "Disable" : "Enable"}</Button>
-          <Button variant="danger" onClick={deleteRoute}>Delete</Button>
+          {isAdmin && <>
+            <Link href={`/routes/${id}/import`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg bg-primary px-3.5 py-2 text-[13px] font-semibold leading-5 text-white transition hover:bg-primary-hover">
+              <FileUp className="h-3.5 w-3.5" /> Import route sheet
+            </Link>
+            <Button variant="secondary" loading={regenerating} disabled={stops.length < 2} onClick={regenerateRoad}><RefreshCw className="h-3.5 w-3.5" /> Regenerate road route</Button>
+            <Button variant="secondary" onClick={openEditRoute}><Pencil className="h-3.5 w-3.5" /> Edit route & times</Button>
+            <Button variant="secondary" onClick={() => saveRoute({ active: !r.active })}>{r.active ? "Disable" : "Enable"}</Button>
+            <Button variant="danger" onClick={deleteRoute}>Delete</Button>
+          </>}
         </>} />
 
       {/* Daily runs: what the driver and students will see */}
@@ -158,10 +166,11 @@ export default function RouteDetailPage() {
         <div className="anim-fade-up mb-4 rounded-2xl border border-amber-300 bg-amber-50/70 p-4 dark:border-amber-400/30 dark:bg-amber-400/5">
           <div className="mb-2 flex items-center gap-2 text-[13px] font-semibold text-amber-700 dark:text-amber-300"><AlertTriangle className="h-4 w-4" /> Finish setting up this route</div>
           <ul className="list-disc space-y-1 pl-6 text-[13px]">{checks.map((c) => <li key={c}>{c}</li>)}</ul>
-          <div className="mt-3 flex flex-wrap gap-2">
+          {isAdmin && <div className="mt-3 flex flex-wrap gap-2">
+            {stops.length < 2 && <Link href={`/routes/${id}/import`} className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3.5 py-2 text-[13px] font-semibold hover:bg-[var(--surface-2)]"><FileUp className="h-3.5 w-3.5" /> Import route sheet</Link>}
             {(!r.start_location || !r.destination || !r.morning_time || !r.evening_time) && <Button variant="secondary" onClick={openEditRoute}>Set home area, college & times</Button>}
             {looksReversed && <Button onClick={reverseStops}><ArrowUpDown className="h-4 w-4" /> Reverse stop order</Button>}
-          </div>
+          </div>}
         </div>
       ) : (
         <div className="anim-fade-up mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-[13px] font-medium text-emerald-700 dark:border-emerald-400/20 dark:bg-emerald-400/10 dark:text-emerald-300"><CheckCircle2 className="h-4 w-4" /> Route is ready: drivers and students will see these place names and times.</div>
@@ -173,13 +182,13 @@ export default function RouteDetailPage() {
             <FitBounds points={line} />
             <Polyline path={line} color="#F5B301" weight={5} />
             {stops.map((s) => <GeofenceCircle key={`g${s.id}`} center={{ lat: s.latitude, lng: s.longitude }} radius={s.geofence_radius} />)}
-            {stops.map((s) => <StopMarker key={s.id} stop={s} onClick={() => openEdit(s)} />)}
+            {stops.map((s) => <StopMarker key={s.id} stop={s} onClick={isAdmin ? () => openEdit(s) : undefined} />)}
             {picked && <PinMarker position={picked} />}
           </MapView>
-          <div className="surface absolute left-3 top-3 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-[var(--shadow-md)]">
+          {isAdmin && <div className="surface absolute left-3 top-3 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-semibold shadow-[var(--shadow-md)]">
             <MousePointerClick className="h-3.5 w-3.5 text-primary" /> Click the map to add a stop at that point
-          </div>
-          <div className="surface absolute left-3 top-12 max-w-[70%] rounded-lg px-2.5 py-1.5 text-xs shadow-[var(--shadow-md)]">
+          </div>}
+          <div className={`surface absolute left-3 ${isAdmin ? "top-12" : "top-3"} max-w-[70%] rounded-lg px-2.5 py-1.5 text-xs shadow-[var(--shadow-md)]`}>
             <span className="font-semibold">{hasRoad ? "Line follows real roads" : stops.length < 2 ? "Add 2 stops to draw the route" : "Straight lines between stops"}</span>
             {roadNote && <span className="mt-0.5 block text-amber-600">{roadNote}</span>}
           </div>
@@ -188,28 +197,33 @@ export default function RouteDetailPage() {
         <Card className="flex h-[560px] flex-col overflow-hidden">
           <div className="border-app flex items-center justify-between border-b px-4 py-2.5">
             <h3 className="text-[15px] font-semibold">Stops in order <span className="text-muted text-xs font-medium">({stops.length})</span></h3>
-            <Button variant="secondary" className="px-2.5 py-1 text-xs" onClick={() => { setEditingStop(null); setForm(emptyStop); setStopOpen(true); }}>Add manually</Button>
+            {isAdmin && <Button variant="secondary" className="px-2.5 py-1 text-xs" onClick={() => { setEditingStop(null); setForm(emptyStop); setStopOpen(true); }}>Add manually</Button>}
           </div>
           <ol className="flex-1 divide-y divide-[var(--border)] overflow-y-auto">
-            {!stops.length && <li className="text-muted p-6 text-center text-[13px]">No stops yet. Click the map to add stops in <b>morning order</b>: first the home area (e.g. Redhills), then each pickup point, and <b>last the college</b>. The evening run uses the same stops in reverse automatically.</li>}
+            {!stops.length && <li className="text-muted p-6 text-center text-[13px]">No stops yet. {isAdmin ? <>Press <b>Import route sheet</b> to paste the stop list with times, or click</> : "An admin can click"} the map to add stops in <b>morning order</b>: first the home area (e.g. Redhills), then each pickup point, and <b>last the college</b>. The evening run uses the same stops in reverse automatically.</li>}
             {stops.map((s, i) => (
               <li key={s.id} className="group flex items-center gap-3 px-4 py-2.5 transition hover:bg-[var(--surface-2)]">
                 <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-primary-soft text-[11px] font-bold text-primary-text">{s.stop_order}</span>
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13px] font-semibold">{s.stop_name}</div>
-                  <div className="text-muted text-xs">{s.latitude.toFixed(5)}, {s.longitude.toFixed(5)} · radius {s.geofence_radius} m{s.estimated_time ? ` · ${s.estimated_time.slice(0, 5)}` : ""}</div>
+                  <div className="text-muted text-xs">
+                    <span className={s.estimated_time ? "font-semibold text-[var(--text)]" : undefined} title="Morning time (route sheet)">{s.estimated_time ? timeOfDay(s.estimated_time) : "No time"}</span>
+                    {" "}· {s.latitude.toFixed(5)}, {s.longitude.toFixed(5)} · radius {s.geofence_radius} m
+                  </div>
                 </div>
-                <div className="flex">
+                {isAdmin && <div className="flex">
                   <button className="text-muted rounded p-1 hover:bg-[var(--surface-2)] disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up"><ArrowUp className="h-4 w-4" /></button>
                   <button className="text-muted rounded p-1 hover:bg-[var(--surface-2)] disabled:opacity-30" disabled={i === stops.length - 1} onClick={() => move(i, 1)} aria-label="Move down"><ArrowDown className="h-4 w-4" /></button>
                   <button className="text-muted rounded p-1 hover:bg-[var(--surface-2)]" onClick={() => openEdit(s)} aria-label="Edit"><Pencil className="h-4 w-4" /></button>
                   <button className="rounded p-1 text-red-600 hover:bg-[var(--surface-2)]" onClick={() => removeStop(s)} aria-label="Delete"><Trash2 className="h-4 w-4" /></button>
-                </div>
+                </div>}
               </li>
             ))}
           </ol>
         </Card>
       </div>
+
+      <RouteSheet route={r} stops={stops} />
 
       <Modal open={stopOpen} title={editingStop ? `Edit stop` : "Add stop"} onClose={() => { setStopOpen(false); setPicked(null); }}
         footer={<><Button variant="secondary" onClick={() => setStopOpen(false)}>Cancel</Button><Button loading={busy} disabled={!valid} onClick={saveStop}>Save stop</Button></>}>
@@ -219,7 +233,7 @@ export default function RouteDetailPage() {
           <Field label="Latitude" hint="Click the map to fill"><Input value={form.latitude} onChange={set("latitude")} /></Field>
           <Field label="Longitude"><Input value={form.longitude} onChange={set("longitude")} /></Field>
           <Field label="Geofence radius (m)" hint="Bus is 'at stop' inside this circle"><Input type="number" min={10} max={2000} value={form.geofence_radius} onChange={set("geofence_radius")} /></Field>
-          <Field label="Scheduled time (optional)"><Input type="time" value={form.estimated_time} onChange={set("estimated_time")} /></Field>
+          <Field label="Morning time (route sheet)" hint={form.estimated_time ? `${timeOfDay(form.estimated_time)} · when the bus should reach this stop` : "Optional. When the morning bus should reach this stop"}><Input type="time" value={form.estimated_time} onChange={set("estimated_time")} /></Field>
         </div>
         {!editingStop && <p className="text-muted text-xs">New stops are added at the end. Use the arrows to reorder.</p>}
       </Modal>
@@ -251,6 +265,43 @@ function RunCard({ icon: Icon, title, time, from, to, tone }: { icon: typeof Sun
       <div className="relative mt-1.5 flex items-center gap-2 text-base font-bold">
         <span className="truncate">{from}</span><ArrowRight className="h-4 w-4 shrink-0" /><span className="truncate">{to}</span>
       </div>
+    </Card>
+  );
+}
+
+/** The route sheet as the transport team reads it: stops in morning order with their times. */
+function RouteSheet({ route, stops }: { route: Route; stops: Stop[] }) {
+  const timed = stops.filter((s) => s.estimated_time).length;
+  return (
+    <Card className="mt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] px-4 py-2.5">
+        <div className="flex items-center gap-2">
+          <ClipboardList className="text-muted h-4 w-4" />
+          <h3 className="text-[15px] font-semibold">Route sheet · morning</h3>
+          <span className="text-muted text-xs">{timed} of {stops.length} stops have a time</span>
+        </div>
+        {stops.length > 0 && (
+          <button onClick={() => window.print()} className="text-muted inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold hover:bg-[var(--surface-3)] hover:text-[var(--text)] print:hidden">
+            <Printer className="h-3.5 w-3.5" /> Print
+          </button>
+        )}
+      </div>
+      {!stops.length ? (
+        <p className="text-muted px-4 py-6 text-center text-[13px]">No stops yet.</p>
+      ) : (
+        <ol className="grid gap-x-8 px-4 py-3 sm:grid-cols-2 lg:grid-cols-3">
+          {stops.map((s, i) => (
+            <li key={s.id} className="flex items-baseline gap-2 border-b border-dashed border-[var(--border)] py-1.5 text-[13px]">
+              <span className="text-muted num w-6 shrink-0 text-right text-xs">{i + 1}.</span>
+              <span className="min-w-0 flex-1 truncate font-medium" title={s.stop_name}>{s.stop_name}</span>
+              <span className={`num shrink-0 text-xs font-semibold ${s.estimated_time ? "" : "text-subtle"}`}>{s.estimated_time ? timeOfDay(s.estimated_time) : "--"}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+      <p className="text-muted border-t border-[var(--border)] px-4 py-2 text-[11px]">
+        {route.start_location || "Home area"} → {route.destination || "College"}{route.morning_time ? ` · leaves ${timeOfDay(route.morning_time)}` : ""}. The evening run uses the same stops in reverse.
+      </p>
     </Card>
   );
 }
