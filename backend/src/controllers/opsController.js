@@ -13,16 +13,20 @@ const geometryCache = require('../services/routeGeometryCache');
 const ops = require('../services/opsService');
 const fbAuth = require('../services/firebaseAuthService');
 const { stopsInTravelOrder } = require('../services/etaEngine');
+const crowdService = require('../services/crowdService');
 
 // ---------------- Driver phone signals ----------------
 
-/** The driver's own bus (assigned to them), or 403. */
+/** A bus this crew member is on duty on, or ran in the last 6 hours (driving it back to the depot), or 403. */
 async function driverBus(user, busId) {
-  const driver = await tripService.driverForUser(user);
+  const crew = await tripService.driverForUser(user);
   const bus = await ops.parkingOf(busId);
   if (!bus) throw AppError.notFound('Bus');
-  const { rows } = await db.query('SELECT driver_id FROM buses WHERE id = $1', [busId]);
-  if (String(rows[0].driver_id) !== String(driver.id)) throw AppError.forbidden('This bus is not assigned to you.');
+  const { rows } = await db.query(
+    `SELECT 1 FROM trip_crew tc JOIN trips t ON t.id = tc.trip_id
+      WHERE t.bus_id = $1 AND tc.crew_id = $2
+        AND (t.status = 'ACTIVE' OR t.end_time > now() - interval '6 hours') LIMIT 1`, [busId, crew.id]);
+  if (!rows.length) throw AppError.forbidden('You are not on duty on this bus.');
   return bus;
 }
 
@@ -58,74 +62,115 @@ async function parkingStop(req, res) {
 
 // ---------------- Today board ----------------
 
-/** GET /ops/today?direction=TO_COLLEGE|FROM_COLLEGE : every bus vs the route sheet. */
+/**
+ * GET /ops/today?direction=UP|DOWN (optional) : every timetable departure of today vs what actually ran,
+ * plus running trips that match no departure. Times at stops = departure + the stop's minutes from start.
+ */
 async function today(req, res) {
-  const direction = req.valid.query.direction || 'TO_COLLEGE';
+  const only = req.valid.query.direction || null;
   const day = ops.dayIn();
   const dayStart = ops.zonedDateTime(day, '00:00');
-  const buses = (await busModel.list()).filter((b) => b.route_id && !b.is_demo);
+  const { rows: schedules } = await db.query(
+    `SELECT s.*, r.route_name, r.route_number, r.start_location, r.destination, b.bus_number AS planned_bus_number
+       FROM route_schedules s JOIN routes r ON r.id = s.route_id LEFT JOIN buses b ON b.id = s.bus_id
+      WHERE s.active AND r.active AND NOT r.is_demo ${only ? 'AND s.direction = $1' : ''}
+      ORDER BY s.departure_time`, only ? [only] : []);
   const { rows: trips } = await db.query(
-    `SELECT DISTINCT ON (bus_id) id, bus_id, status, start_time, end_time, is_simulation
-       FROM trips WHERE direction = $1 AND start_time >= $2 ORDER BY bus_id, start_time DESC`,
-    [direction, dayStart]);
-  const tripByBus = new Map(trips.map((t) => [String(t.bus_id), t]));
+    `SELECT t.id, t.bus_id, t.route_id, t.direction, t.status, t.start_time, t.end_time, t.is_simulation,
+            t.schedule_id, t.scheduled_departure, t.peak_onboard, b.bus_number, r.route_name, r.route_number,
+            r.start_location, r.destination
+       FROM trips t JOIN buses b ON b.id = t.bus_id LEFT JOIN routes r ON r.id = t.route_id
+      WHERE (t.start_time >= $1 OR t.status = 'ACTIVE') ${only ? 'AND t.direction = $2' : ''}
+      ORDER BY t.start_time`, only ? [dayStart, only] : [dayStart]);
   const tripIds = trips.map((t) => t.id);
   const { rows: arrivals } = tripIds.length
-    ? await db.query('SELECT trip_id, stop_id, arrived_at, departed_at FROM trip_stop_events WHERE trip_id = ANY($1)', [tripIds])
+    ? await db.query('SELECT trip_id, stop_id, arrived_at FROM trip_stop_events WHERE trip_id = ANY($1)', [tripIds])
+    : { rows: [] };
+  const { rows: crewRows } = tripIds.length
+    ? await db.query(
+      `SELECT tc.trip_id, tc.crew_role, u.name, d.phone FROM trip_crew tc JOIN drivers d ON d.id = tc.crew_id
+         JOIN users u ON u.id = d.user_id WHERE tc.trip_id = ANY($1) ORDER BY tc.joined_at`, [tripIds])
     : { rows: [] };
   const { rows: counts } = await db.query(
-    `SELECT bus_id, type, count(*)::int AS n FROM trip_events
-      WHERE started_at >= $1 AND (direction = $2 OR direction IS NULL) GROUP BY bus_id, type`,
-    [dayStart, direction]);
+    `SELECT trip_id, type, count(*)::int AS n FROM trip_events WHERE started_at >= $1 AND trip_id IS NOT NULL GROUP BY trip_id, type`,
+    [dayStart]);
+  const { rows: live } = await db.query('SELECT bus_id, latitude, longitude, received_at, source FROM live_locations');
+  const liveByBus = new Map(live.map((l) => [String(l.bus_id), l]));
   const allStops = await routeModel.listStops();
 
-  const out = buses.map((b) => {
-    const trip = tripByBus.get(String(b.id)) || null;
-    const routeTime = direction === 'FROM_COLLEGE' ? b.route_evening_time : b.route_morning_time;
-    const scheduledStart = routeTime ? ops.zonedDateTime(day, routeTime) : null;
-    const eta = trip && trip.status === 'ACTIVE' ? trackingService.getLatestEta(b.id) : null;
-    const etaById = new Map((eta ? eta.stops : []).map((s) => [String(s.stopId), s]));
+  const used = new Set();
+  const rowFor = async (sc, trip) => {
+    if (trip) used.add(String(trip.id));
+    const routeId = trip ? trip.route_id : sc.route_id;
+    const direction = trip ? trip.direction : sc.direction;
+    const departure = sc ? ops.zonedDateTime(day, sc.departure_time) : trip.scheduled_departure ? new Date(trip.scheduled_departure) : null;
+    const stopsAll = allStops.filter((x) => String(x.route_id) === String(routeId));
+    const total = Math.max(0, ...stopsAll.map((x) => Number(x.minutes_from_start) || 0));
+    const active = trip && trip.status === 'ACTIVE';
+    const eta = active ? trackingService.getLatestEta(trip.bus_id) : null;
+    const etaById = new Map((eta ? eta.stops : []).map((x) => [String(x.stopId), x]));
     const arrivedById = new Map(arrivals.filter((a) => trip && String(a.trip_id) === String(trip.id)).map((a) => [String(a.stop_id), a]));
-    const stops = stopsInTravelOrder(allStops.filter((s) => String(s.route_id) === String(b.route_id)), direction).map((s) => {
-      const scheduledAt = direction === 'TO_COLLEGE' && s.estimated_time ? ops.zonedDateTime(day, s.estimated_time) : null;
-      const arrived = arrivedById.get(String(s.id));
-      const e = etaById.get(String(s.id));
-      const expectedAt = !arrived && e && !e.passed && e.expectedAt ? new Date(e.expectedAt) : null;
+    const stops = stopsInTravelOrder(stopsAll, direction).map((x) => {
+      const m = x.minutes_from_start == null ? null : (direction === 'DOWN' ? total - Number(x.minutes_from_start) : Number(x.minutes_from_start));
+      const scheduledAt = departure && m != null ? new Date(departure.getTime() + m * 60000) : null;
+      const arrived = arrivedById.get(String(x.id));
+      const e = etaById.get(String(x.id));
       const actual = arrived && arrived.arrived_at ? new Date(arrived.arrived_at) : null;
+      const expectedAt = !actual && e && !e.passed && e.expectedAt ? new Date(e.expectedAt) : null;
       const ref = actual || expectedAt;
       return {
-        id: Number(s.id), name: s.stop_name, order: s.travel_order,
-        scheduledAt, arrivedAt: actual, expectedAt,
+        id: Number(x.id), name: x.stop_name, order: x.travel_order, scheduledAt, arrivedAt: actual, expectedAt,
         passed: !!actual || !!(e && e.passed),
         lateMinutes: scheduledAt && ref ? Math.round((ref - scheduledAt) / 60000) : null,
       };
     });
-    const c = counts.filter((x) => String(x.bus_id) === String(b.id));
+    const late = active ? ops.getLateNow(trip.bus_id) : null;
+    const lastArrived = [...stops].reverse().find((x) => x.arrivedAt && x.lateMinutes != null);
+    const c = trip ? counts.filter((x) => String(x.trip_id) === String(trip.id)) : [];
     const count = (t) => (c.find((x) => x.type === t) || { n: 0 }).n;
-    const late = trip && trip.status === 'ACTIVE' ? ops.getLateNow(b.id) : null;
-    const lastArrived = [...stops].reverse().find((s) => s.arrivedAt && s.lateMinutes != null);
+    const busId = trip ? trip.bus_id : sc.bus_id;
+    const l = busId ? liveByBus.get(String(busId)) : null;
+    const crowd = active ? await crowdService.current(trip.id) : null;
     return {
-      busId: Number(b.id), busNumber: b.bus_number, status: b.status,
-      routeId: Number(b.route_id), routeName: b.route_name,
-      driverName: b.driver_name, driverPhone: b.driver_phone,
-      scheduledStart,
+      key: sc ? `s${sc.id}` : `t${trip.id}`,
+      scheduleId: sc ? Number(sc.id) : null,
+      routeId: routeId ? Number(routeId) : null,
+      routeNumber: (trip || sc).route_number,
+      routeName: (trip || sc).route_name,
+      from: direction === 'DOWN' ? (trip || sc).destination : (trip || sc).start_location,
+      to: direction === 'DOWN' ? (trip || sc).start_location : (trip || sc).destination,
+      direction,
+      departure,
+      busId: busId ? Number(busId) : null,
+      busNumber: trip ? trip.bus_number : sc.planned_bus_number || null,
       trip: trip && { id: Number(trip.id), status: trip.status, startTime: trip.start_time, endTime: trip.end_time, isSimulation: trip.is_simulation },
-      startLateMinutes: trip && scheduledStart ? Math.round((new Date(trip.start_time) - scheduledStart) / 60000) : null,
+      crew: trip ? crewRows.filter((x) => String(x.trip_id) === String(trip.id)).map((x) => ({ name: x.name, role: x.crew_role, phone: x.phone })) : [],
+      startLateMinutes: trip && departure ? Math.round((new Date(trip.start_time) - departure) / 60000) : null,
       lateMinutes: late ? late.lateMinutes : lastArrived ? lastArrived.lateMinutes : null,
       lateStopName: late ? late.stopName : lastArrived ? lastArrived.name : null,
-      lastLocation: b.latitude != null ? { latitude: b.latitude, longitude: b.longitude, time: b.location_time } : null,
-      parking: b.parking_latitude != null ? {
-        name: b.parking_name, latitude: b.parking_latitude, longitude: b.parking_longitude,
-        radiusM: b.parking_radius_m, state: b.parking_state, stateAt: b.parking_state_at,
-      } : null,
+      lastLocation: l ? { latitude: l.latitude, longitude: l.longitude, time: l.received_at, source: l.source } : null,
+      crowd: crowd ? { onboard: crowd.onboard, level: crowd.level, seats: crowd.seats } : trip ? { onboard: null, level: null, peak: trip.peak_onboard } : null,
       counts: {
-        routeChanges: count('ROUTE_CHANGE'), longStops: count('LONG_STOP'), locationOff: count('LOCATION_OFF'),
-        late: count('LATE'), notStarted: count('NOT_STARTED'), notParked: count('NOT_PARKED'),
+        routeChanges: count('ROUTE_CHANGE'), longStops: count('LONG_STOP'), locationOff: count('LOCATION_OFF'), late: count('LATE'),
       },
       stops,
     };
-  });
-  res.json({ day, direction, timeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata', settings: await ops.getSettings(), buses: out });
+  };
+
+  const rows = [];
+  for (const sc of schedules) {
+    const at = ops.zonedDateTime(day, sc.departure_time).getTime();
+    // The trip that ran this departure: linked to it, else the planned bus (or any bus on the route) near the time.
+    const trip = trips.find((t) => !used.has(String(t.id)) && String(t.schedule_id) === String(sc.id))
+      || trips.find((t) => !used.has(String(t.id)) && !t.schedule_id && String(t.route_id) === String(sc.route_id)
+        && t.direction === sc.direction && (!sc.bus_id || String(t.bus_id) === String(sc.bus_id))
+        && Math.abs(new Date(t.start_time).getTime() - at) <= 90 * 60000);
+    rows.push(await rowFor(sc, trip || null));
+  }
+  for (const t of trips) if (!used.has(String(t.id))) rows.push(await rowFor(null, t)); // ran without a timetable slot
+  rows.sort((a, b) => (a.departure ? new Date(a.departure).getTime() : new Date(a.trip.startTime).getTime())
+    - (b.departure ? new Date(b.departure).getTime() : new Date(b.trip.startTime).getTime()));
+  res.json({ day, direction: only, timeZone: process.env.APP_TIME_ZONE || 'Asia/Kolkata', settings: await ops.getSettings(), departures: rows });
 }
 
 // ---------------- Trip logs ----------------
@@ -146,9 +191,9 @@ async function logs(req, res) {
             e.details - 'path' AS details, jsonb_array_length(COALESCE(e.details->'path', '[]'::jsonb)) AS path_points,
             b.bus_number, r.route_name, u.name AS driver_name
        FROM trip_events e
-       JOIN buses b ON b.id = e.bus_id
+       LEFT JOIN buses b ON b.id = e.bus_id
        LEFT JOIN trips t ON t.id = e.trip_id
-       LEFT JOIN routes r ON r.id = COALESCE(t.route_id, b.route_id)
+       LEFT JOIN routes r ON r.id = COALESCE(t.route_id, b.route_id, (e.details->>'routeId')::bigint)
        LEFT JOIN drivers d ON d.id = COALESCE(t.driver_id, b.driver_id)
        LEFT JOIN users u ON u.id = d.user_id
       WHERE ${where.join(' AND ')}
@@ -160,8 +205,8 @@ async function logs(req, res) {
 /** GET /ops/logs/:id : one entry with the planned route (and the road taken, for a route change). */
 async function logDetail(req, res) {
   const { rows } = await db.query(
-    `SELECT e.*, b.bus_number, COALESCE(t.route_id, b.route_id) AS route_id
-       FROM trip_events e JOIN buses b ON b.id = e.bus_id LEFT JOIN trips t ON t.id = e.trip_id
+    `SELECT e.*, b.bus_number, COALESCE(t.route_id, b.route_id, (e.details->>'routeId')::bigint) AS route_id
+       FROM trip_events e LEFT JOIN buses b ON b.id = e.bus_id LEFT JOIN trips t ON t.id = e.trip_id
       WHERE e.id = $1`, [req.valid.params.id]);
   const event = rows[0];
   if (!event) throw AppError.notFound('Log entry');
@@ -231,7 +276,8 @@ async function teamUpdate(req, res) {
 // ---------------- Route sheet import ----------------
 
 /**
- * POST /routes/:id/stops/bulk { stops: [{ stop_name, latitude, longitude, estimated_time? }], removeMissing? }
+ * POST /routes/:id/stops/bulk { stops: [{ stop_name, latitude, longitude, minutes_from_start? | estimated_time? }], removeMissing? }
+ * A route sheet gives either minutes from the start, or clock times of one run (turned into minutes from the first stop).
  * Stops keep their id when the name matches (students stay assigned); the list order becomes the stop order.
  */
 async function bulkStops(req, res) {
@@ -239,6 +285,17 @@ async function bulkStops(req, res) {
   const { stops, removeMissing } = req.valid.body;
   const route = await routeModel.findById(routeId);
   if (!route) throw AppError.notFound('Route');
+  const toMin = (t) => { const [h, m] = String(t).split(':').map(Number); return h * 60 + m; };
+  const firstTimed = stops.find((x) => x.estimated_time);
+  let prev = null;
+  for (const x of stops) {
+    if (x.minutes_from_start == null && x.estimated_time && firstTimed) {
+      let m = toMin(x.estimated_time) - toMin(firstTimed.estimated_time);
+      while (prev != null && m < prev) m += 1440; // a long-distance run past midnight
+      x.minutes_from_start = Math.max(0, m);
+    }
+    if (x.minutes_from_start != null) prev = x.minutes_from_start;
+  }
   const result = await db.withTransaction(async (client) => {
     const { rows: existing } = await client.query('SELECT id, stop_name FROM stops WHERE route_id = $1', [routeId]);
     const byName = new Map(existing.map((s) => [s.stop_name.trim().toLowerCase(), s]));
@@ -253,15 +310,15 @@ async function bulkStops(req, res) {
       if (match && !keep.has(String(match.id))) {
         await client.query(
           `UPDATE stops SET stop_name = $2, latitude = $3, longitude = $4, stop_order = $5, estimated_time = $6,
-                  geofence_radius = COALESCE($7, geofence_radius) WHERE id = $1`,
-          [match.id, s.stop_name.trim(), s.latitude, s.longitude, i + 1, s.estimated_time || null, s.geofence_radius ?? null]);
+                  geofence_radius = COALESCE($7, geofence_radius), minutes_from_start = $8 WHERE id = $1`,
+          [match.id, s.stop_name.trim(), s.latitude, s.longitude, i + 1, s.estimated_time || null, s.geofence_radius ?? null, s.minutes_from_start ?? null]);
         keep.add(String(match.id));
         updated += 1;
       } else {
         const { rows } = await client.query(
-          `INSERT INTO stops (route_id, stop_name, latitude, longitude, stop_order, geofence_radius, estimated_time)
-           VALUES ($1,$2,$3,$4,$5,COALESCE($6,100),$7) RETURNING id`,
-          [routeId, s.stop_name.trim(), s.latitude, s.longitude, i + 1, s.geofence_radius ?? null, s.estimated_time || null]);
+          `INSERT INTO stops (route_id, stop_name, latitude, longitude, stop_order, geofence_radius, estimated_time, minutes_from_start)
+           VALUES ($1,$2,$3,$4,$5,COALESCE($6,100),$7,$8) RETURNING id`,
+          [routeId, s.stop_name.trim(), s.latitude, s.longitude, i + 1, s.geofence_radius ?? null, s.estimated_time || null, s.minutes_from_start ?? null]);
         keep.add(String(rows[0].id));
         created += 1;
       }

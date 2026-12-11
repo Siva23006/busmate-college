@@ -8,7 +8,7 @@ export default function LivePage() {
   const { buses, connection, loading, error, refresh } = useLiveBuses();
   return (
     <>
-      <PageHeader title="Live Buses" subtitle="Every bus on one map. Click a bus to see its driver, speed, GPS accuracy and next-stop arrival."
+      <PageHeader title="Live map" subtitle="Every bus on one map. Click a bus for crowd, crew on duty and arrival times."
         actions={<ConnectionPill connection={connection} />} />
       {error && <div className="mb-4"><ErrorBox message={error} onRetry={refresh} /></div>}
       <LiveFleet buses={buses} loading={loading} mapHeight="h-[calc(100vh-13.5rem)] min-h-[480px]" listTitle="Buses" />

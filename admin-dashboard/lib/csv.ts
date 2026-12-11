@@ -55,7 +55,7 @@ export function parseCsv(input: string): string[][] {
   return rows;
 }
 
-/** Normalise a header cell: "Student ID" / "student_id" / " STUDENT-ID " -> "studentid". */
+/** Normalise a header cell: "Stop Name" / "stop_name" / " STOP-NAME " -> "stopname". */
 export function normHeader(h: string): string {
   return h.toLowerCase().replace(/[\s_\-.]/g, "");
 }

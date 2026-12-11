@@ -3,7 +3,6 @@ const AppError = require('../utils/AppError');
 const { signToken } = require('../middleware/auth');
 const userModel = require('../models/userModel');
 const driverModel = require('../models/driverModel');
-const studentModel = require('../models/studentModel');
 const db = require('../config/db');
 const fbAuth = require('../services/firebaseAuthService');
 
@@ -13,20 +12,10 @@ const DUMMY_HASH = bcrypt.hashSync('busmate-timing-equaliser', 12);
 async function profileFor(user) {
   const base = { id: user.id, name: user.name, email: user.email, phone: user.phone, role: user.role, notificationsEnabled: user.notifications_enabled, alertMinutes: user.alert_minutes };
   if (user.role === 'DRIVER') {
+    // Crew: drivers and conductors (staff ID = employee_id).
     const d = await driverModel.findByUserId(user.id);
-    return { ...base, driver: d && { id: d.id, employeeId: d.employee_id, busId: d.bus_id, busNumber: d.bus_number } };
-  }
-  if (user.role === 'STUDENT') {
-    const s = await studentModel.findByUserId(user.id);
-    return {
-      ...base,
-      student: s && {
-        id: s.id, studentId: s.student_id, department: s.department, year: s.year,
-        routeId: s.assigned_route_id, routeName: s.route_name,
-        stopId: s.assigned_stop_id, stopName: s.assigned_stop_name,
-        busId: s.bus_id, busNumber: s.bus_number,
-      },
-    };
+    const crew = d && { id: d.id, staffId: d.employee_id, employeeId: d.employee_id, crewRole: d.crew_role || 'DRIVER', depot: d.depot, phone: d.phone };
+    return { ...base, crew, driver: crew };
   }
   return base;
 }
@@ -65,8 +54,24 @@ async function login(req, res) {
   const user = await userModel.findForLogin(identifier);
   const ok = await verifyPassword(user, password);
   if (!user || !ok) throw new AppError(401, 'Incorrect ID/email or password.', 'INVALID_LOGIN');
-  if (!user.is_active) throw AppError.forbidden('This account is disabled. Contact the transport office.');
+  if (!user.is_active) throw AppError.forbidden('This account is disabled. Contact the depot.');
   res.json({ token: signToken(user), user: await profileFor(user) });
+}
+
+/** Passengers create their own account (name, mobile number, email, password). */
+async function signup(req, res) {
+  const { name, phone, email, password } = req.valid.body;
+  const digits = phone.replace(/\D/g, '').slice(-10);
+  const { rows: dup } = await db.query(
+    `SELECT 1 FROM users WHERE lower(email) = lower($1)
+        OR (role = 'PASSENGER' AND right(regexp_replace(COALESCE(phone, ''), '\\D', '', 'g'), 10) = $2) LIMIT 1`,
+    [email, digits]);
+  if (dup.length) throw AppError.conflict('An account with this email or mobile number already exists. Log in instead.');
+  const user = await userModel.create({ name, email, phone: digits, role: 'PASSENGER', password_hash: await bcrypt.hash(password, 12) });
+  // Firebase account for password reset emails (never blocks sign-up).
+  fbAuth.syncAfterAdminSave(user.id, password);
+  const { rows } = await db.query('SELECT * FROM users WHERE id = $1', [user.id]);
+  res.status(201).json({ token: signToken(rows[0]), user: await profileFor(rows[0]) });
 }
 
 /**
@@ -75,7 +80,7 @@ async function login(req, res) {
  */
 async function forgotPassword(req, res) {
   if (!fbAuth.enabled()) {
-    throw new AppError(503, 'Password reset by email is not set up yet. Ask the transport office to reset your password.', 'RESET_UNAVAILABLE');
+    throw new AppError(503, 'Password reset by email is not set up yet. Ask the depot to reset your password.', 'RESET_UNAVAILABLE');
   }
   const user = await userModel.findForLogin(req.valid.body.identifier);
   if (user && user.is_active && fbAuth.hasEmail(user)) {
@@ -87,7 +92,7 @@ async function forgotPassword(req, res) {
   }
   res.json({
     ok: true,
-    message: 'If this account has an email address, a password reset link has been sent to it. Check your inbox and spam folder. No email on your account? Ask the transport office.',
+    message: 'If this account has an email address, a password reset link has been sent to it. Check your inbox and spam folder. No email on your account? Ask the depot.',
   });
 }
 
@@ -107,7 +112,7 @@ async function changePassword(req, res) {
 /** Admin-only: create another ADMIN account. Drivers/students are created via their own endpoints. */
 async function register(req, res) {
   const data = req.valid.body;
-  if (data.role !== 'ADMIN') throw AppError.badRequest('Use /api/drivers or /api/students to create drivers and students.');
+  if (data.role !== 'ADMIN') throw AppError.badRequest('Use /api/drivers to create crew. Passengers sign up in the app.');
   const password_hash = await bcrypt.hash(data.password, 12);
   const user = await userModel.create({ ...data, password_hash });
   res.status(201).json({ user });
@@ -131,4 +136,4 @@ async function setNotificationPrefs(req, res) {
   res.json({ ok: true, enabled, alertMinutes, alarmStyle });
 }
 
-module.exports = { login, forgotPassword, changePassword, register, me, setFcmToken, setNotificationPrefs, profileFor };
+module.exports = { login, signup, forgotPassword, changePassword, register, me, setFcmToken, setNotificationPrefs, profileFor };

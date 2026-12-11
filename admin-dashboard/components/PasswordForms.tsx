@@ -44,7 +44,7 @@ export function ForgotPasswordModal({ open, onClose, initialId = "" }: { open: b
           <p className="text-muted text-[13px]">Enter your email or username. We will email you a link to set a new password.</p>
           {error && <ErrorBox message={error} />}
           <Field label="Email or username">
-            <Input autoFocus value={identifier} onChange={(e) => setIdentifier(e.target.value)} placeholder="admin@college.edu" />
+            <Input autoFocus value={identifier} onChange={(e) => setIdentifier(e.target.value)} placeholder="you@example.com" />
           </Field>
         </form>
       )}

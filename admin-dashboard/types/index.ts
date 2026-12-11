@@ -1,11 +1,17 @@
-/** TRANSPORT = transport team: tracking, alerts, logs, reports; cannot edit buses, routes or people. */
-export type Role = "ADMIN" | "TRANSPORT" | "DRIVER" | "STUDENT";
+/** TRANSPORT = depot staff: tracking, alerts, logs, reports; cannot edit buses, routes or people. */
+export type Role = "ADMIN" | "TRANSPORT" | "DRIVER" | "PASSENGER";
 export type BusStatus = "ACTIVE" | "INACTIVE" | "MAINTENANCE" | "OFFLINE";
 export type TripStatus = "SCHEDULED" | "ACTIVE" | "COMPLETED" | "CANCELLED";
 export type Severity = "INFO" | "WARNING" | "CRITICAL";
-/** Morning run to the college, or evening run back. Stops are stored in TO_COLLEGE order. */
-export type TripDirection = "TO_COLLEGE" | "FROM_COLLEGE";
+/** UP = start terminus -> destination (stops in stored order). DOWN = the reverse. */
+export type TripDirection = "UP" | "DOWN";
 export type AccuracyLevel = "EXCELLENT" | "GOOD" | "FAIR" | "POOR" | "UNKNOWN";
+export type BusType = "TOWN" | "MOFUSSIL" | "EXPRESS" | "DELUXE" | "AC";
+export type CrewRole = "DRIVER" | "CONDUCTOR";
+/** EMPTY · LOW "Seats available" · MEDIUM "Filling up" · HIGH "Standing only" · FULL "Full". */
+export type CrowdLevel = "EMPTY" | "LOW" | "MEDIUM" | "HIGH" | "FULL";
+/** Who sent the live position: CREW phone, POS (ticket machine) or a PASSENGER phone (backup). */
+export type LocationSource = "CREW" | "POS" | "PASSENGER";
 
 export interface User {
   id: number;
@@ -20,15 +26,24 @@ export interface Bus {
   id: number;
   bus_number: string;
   registration_number: string | null;
+  bus_type: BusType | null;
+  /** Seated passengers. */
+  seats: number | null;
+  /** Seated + standing. */
   capacity: number | null;
+  depot: string | null;
   status: BusStatus;
   driver_id: number | null;
+  /** Default route. */
   route_id: number | null;
   is_demo: boolean;
   driver_name: string | null;
+  driver_employee_id?: string | null;
   driver_phone: string | null;
   route_name: string | null;
+  route_number: string | null;
   active_trip_id: number | null;
+  active_trip_route_id?: number | null;
   active_trip_start: string | null;
   active_trip_is_simulation: boolean | null;
   active_trip_direction: TripDirection | null;
@@ -36,16 +51,17 @@ export interface Bus {
   trip_start_longitude?: number | null;
   route_start?: string | null;
   route_destination?: string | null;
-  route_morning_time?: string | null;
-  route_evening_time?: string | null;
   latitude: number | null;
   longitude: number | null;
   accuracy: number | null;
   speed: number | null;
   heading: number | null;
   location_time: string | null;
+  location_received_at?: string | null;
+  location_source?: LocationSource | null;
   location_is_simulation: boolean | null;
-  /** Where this bus must be parked (null = not set). */
+  speed_limit_kmh?: number | null;
+  /** Depot parking (null = not set). */
   parking_name?: string | null;
   parking_latitude?: number | null;
   parking_longitude?: number | null;
@@ -66,26 +82,39 @@ export interface Stop {
   stop_order: number;
   geofence_radius: number;
   estimated_time: string | null;
+  /** Timetable minutes from the start terminus (UP direction). */
+  minutes_from_start: number | null;
 }
 
 export interface Route {
   id: number;
   route_name: string;
+  route_number: string | null;
+  route_type: BusType | null;
   description: string | null;
   start_location: string | null;
   destination: string | null;
   path: [number, number][] | null;
   active: boolean;
   is_demo: boolean;
-  /** Morning run leaves the home area at this time ("HH:MM:SS"). */
-  morning_time?: string | null;
-  /** Evening run leaves the college at this time. */
-  evening_time?: string | null;
   stop_count?: number;
   buses?: { id: number; bus_number: string }[] | null;
   stops?: Stop[];
 }
 
+/** A timetable departure (GET /routes/:id/schedules). departure_time is "HH:MM:SS". */
+export interface Schedule {
+  id: number;
+  route_id: number;
+  direction: TripDirection;
+  departure_time: string;
+  bus_id: number | null;
+  bus_number: string | null;
+  active: boolean;
+  created_at?: string;
+}
+
+/** Crew member (drivers table row): a driver or a conductor. employee_id = staff ID. */
 export interface Driver {
   id: number;
   user_id: number;
@@ -95,34 +124,54 @@ export interface Driver {
   employee_id: string;
   license_number: string | null;
   status: "ACTIVE" | "INACTIVE";
+  crew_role: CrewRole;
+  depot: string | null;
   is_active: boolean;
   bus_id: number | null;
   bus_number: string | null;
   active_trip_id: number | null;
+  created_at?: string;
 }
+export type Crew = Driver;
 
-export interface Student {
+export interface Passenger {
   id: number;
-  user_id: number;
   name: string;
   email: string | null;
   phone: string | null;
-  student_id: string;
-  department: string | null;
-  year: number | null;
-  assigned_route_id: number | null;
-  assigned_stop_id: number | null;
-  assigned_bus_id: number | null;
-  route_name: string | null;
-  assigned_stop_name: string | null;
+  is_active: boolean;
+  created_at: string;
+  trips_tracked: number;
+  last_used: string | null;
+}
+
+export type LostStatus = "OPEN" | "FOUND" | "RETURNED" | "CLOSED";
+export interface LostItem {
+  id: number;
+  user_id: number;
   bus_id: number | null;
+  trip_id: number | null;
+  route_id: number | null;
   bus_number: string | null;
+  travel_date: string | null;
+  item: string;
+  description: string | null;
+  contact_phone: string | null;
+  status: LostStatus;
+  admin_note: string | null;
+  created_at: string;
+  updated_at: string;
+  passenger_name?: string | null;
+  passenger_phone?: string | null;
+  passenger_email?: string | null;
+  route_name?: string | null;
+  route_number?: string | null;
 }
 
 export interface Trip {
   id: number;
-  bus_id: number;
-  bus_number: string;
+  bus_id: number | null;
+  bus_number: string | null;
   driver_id: number | null;
   driver_name: string | null;
   route_id: number | null;
@@ -141,6 +190,8 @@ export interface Trip {
   start_longitude?: number | null;
   stops_reached?: number;
   stops_total?: number;
+  scheduled_departure?: string | null;
+  peak_onboard?: number | null;
 }
 
 export interface Alert {
@@ -153,15 +204,34 @@ export interface Alert {
   message: string;
   resolved: boolean;
   created_at: string;
+  resolved_at?: string | null;
   /** Where it happened (for "Open location"). */
   latitude?: number | null;
   longitude?: number | null;
   event_id?: number | null;
+  /** Passenger SOS: the passenger's user id. */
+  user_id?: number | null;
 }
 
-// ---------- Transport operations (/ops/*) ----------
+// ---------- Crowd ----------
+/** Crowd on a bus (from tickets). The full object comes with bus:crowd; live positions carry part of it. */
+export interface Crowd {
+  tripId?: number;
+  busId?: number;
+  onboard: number | null;
+  seats?: number | null;
+  capacity?: number | null;
+  level: CrowdLevel | null;
+  levelText?: string | null;
+  passengersToday?: number;
+  tickets?: number;
+  adjust?: number;
+  peak?: number | null;
+}
+
+// ---------- Depot operations (/ops/*) ----------
 /**
- * Admin log entry types:
+ * Trip log entry types:
  * ROUTE_CHANGE (bus left its route; details.path = road taken), LONG_STOP, LATE, NOT_STARTED,
  * LOCATION_OFF (details.reason GPS_OFF | APP_STOPPED | NO_UPDATES), PARKED, NOT_PARKED.
  */
@@ -170,8 +240,9 @@ export type OpsEventType = "ROUTE_CHANGE" | "LONG_STOP" | "LATE" | "NOT_STARTED"
 export interface OpsEvent {
   id: number;
   trip_id: number | null;
-  bus_id: number;
-  bus_number: string;
+  /** null for NOT_STARTED departures without a bus. */
+  bus_id: number | null;
+  bus_number: string | null;
   route_name?: string | null;
   driver_name?: string | null;
   type: OpsEventType;
@@ -201,49 +272,54 @@ export interface TodayStop {
   id: number;
   name: string;
   order: number;
-  /** Route sheet time (morning only). */
+  /** Timetable time at this stop. */
   scheduledAt: string | null;
   arrivedAt: string | null;
   expectedAt: string | null;
   passed: boolean;
-  /** + late / - early vs the route sheet, using actual (or expected) time. */
+  /** + late / - early vs the timetable, using actual (or expected) time. */
   lateMinutes: number | null;
 }
 
-export interface TodayBus {
-  busId: number;
-  busNumber: string;
-  status: BusStatus;
+/** One departure on the Today board (a timetable entry, or a trip run without one). */
+export interface TodayDeparture {
+  key: string;
+  scheduleId: number | null;
   routeId: number;
+  routeNumber: string | null;
   routeName: string | null;
-  driverName: string | null;
-  driverPhone: string | null;
-  /** Route's morning / evening time today. */
-  scheduledStart: string | null;
+  from: string | null;
+  to: string | null;
+  direction: TripDirection;
+  departure: string | null;
+  busId: number | null;
+  busNumber: string | null;
   trip: { id: number; status: TripStatus; startTime: string; endTime: string | null; isSimulation: boolean } | null;
+  crew: { name: string; role: CrewRole | string; phone: string | null }[];
   startLateMinutes: number | null;
-  /** Running trip: minutes behind the route sheet at the next timed stop. Finished: at the last reached stop. */
+  /** Running: minutes behind the timetable at the next stop. Finished: at the last reached stop. */
   lateMinutes: number | null;
   lateStopName: string | null;
-  lastLocation: { latitude: number; longitude: number; time: string | null } | null;
-  parking: { name: string | null; latitude: number; longitude: number; radiusM: number; state: ParkingState | null; stateAt: string | null } | null;
-  counts: { routeChanges: number; longStops: number; locationOff: number; late: number; notStarted: number; notParked: number };
+  lastLocation: { latitude: number; longitude: number; time: string | null; source?: LocationSource | null } | null;
+  crowd: { onboard: number | null; level: CrowdLevel | null; peak: number | null } | null;
+  counts: { routeChanges: number; longStops: number; locationOff: number; late: number };
   stops: TodayStop[];
 }
 
 export interface TodayBoard {
   day: string;
-  direction: TripDirection;
+  direction: TripDirection | null;
   timeZone: string;
   settings: OpsSettings;
-  buses: TodayBus[];
+  departures: TodayDeparture[];
 }
 
 export interface OpsSettings {
   lateAlertMinutes: number;
   longStopMinutes: number;
   offRouteAlertKm: number;
-  offRouteAlertEvening: boolean;
+  /** Off-route alerts for UP and DOWN trips (off = only logged on DOWN). */
+  offRouteAlertBothWays: boolean;
 }
 
 export interface TeamMember {
@@ -266,12 +342,14 @@ export interface ParkingInfo {
   distanceM: number | null;
 }
 
-/** One line of a route sheet, ready to save. */
+/** One line of an imported stop list, ready to save. */
 export interface RouteSheetStop {
   stop_name: string;
   latitude: number;
   longitude: number;
-  /** Morning reach time "HH:MM". */
+  /** Minutes from the start terminus. */
+  minutes_from_start?: number | null;
+  /** Clock time of one run "HH:MM" (turned into minutes by the server). */
   estimated_time?: string | null;
 }
 
@@ -286,13 +364,17 @@ export interface EtaStop {
 }
 
 export interface Eta {
-  label: string;
+  label?: string;
   direction?: TripDirection;
   nextStop: EtaStop | null;
   destination: EtaStop | null;
   stops: EtaStop[];
-  offRouteMeters: number;
-  computedAt: string;
+  offRouteMeters?: number;
+  computedAt?: string;
+  /** True when the bus is in a low network area and the ETA is counted down from the last fix. */
+  estimated?: boolean;
+  staleSeconds?: number;
+  unreliable?: boolean;
 }
 
 /** Payload of the "bus:location" socket event. */
@@ -312,6 +394,8 @@ export interface LiveLocation {
   timestamp: string;
   isSimulation: boolean;
   atStopId: number | null;
+  source?: LocationSource | null;
+  crowd?: Crowd | null;
   /** Where this trip started (first good GPS fix). */
   start?: { latitude: number; longitude: number } | null;
   eta: Eta | null;
@@ -325,14 +409,54 @@ export interface BusStatusEvent {
   at: string;
 }
 
+/** A bus as passengers (and the public share page) see it. */
+export interface LiveBusInfo {
+  id: number;
+  busNumber: string;
+  busType: BusType | null;
+  routeId: number | null;
+  routeName: string | null;
+  routeNumber: string | null;
+  running: boolean;
+  tripId: number | null;
+  direction: TripDirection | null;
+  status: string | null;
+  position: { latitude: number; longitude: number; heading: number | null; speedKmh: number | null; at: string | null; source: LocationSource | null } | null;
+  eta: Eta | null;
+  crowd: { onboard: number | null; seats: number | null; capacity: number | null; level: CrowdLevel | null; levelText: string | null } | null;
+  message: { kind: string; minutes: number | null; text: string; at: string } | null;
+  isSimulation: boolean;
+}
+
+/** GET /public/share/:token (no login). */
+export interface PublicShare {
+  passengerName: string;
+  active: boolean;
+  expiresAt: string;
+  boardingStop: string | null;
+  destinationStop: string | null;
+  destinationStopId: number | null;
+  bus: LiveBusInfo | { busNumber: string; running: false };
+  route: {
+    name: string | null;
+    number: string | null;
+    path: [number, number][] | null;
+    stops: { id: number; name: string; latitude: number; longitude: number; order: number }[];
+  } | null;
+}
+
 export interface DashboardStats {
   total_buses: number;
   active_buses: number;
   offline_buses: number;
   todays_trips: number;
   active_trips: number;
-  total_students: number;
-  active_drivers: number;
+  total_passengers: number;
+  active_crew: number;
+  passengers_today: number;
+  onboard_now: number;
+  passengers_tracking: number;
+  open_lost_items: number;
   open_alerts: number;
 }
 
@@ -361,6 +485,7 @@ export interface TrackData {
   activeTripId: number | null;
   activeTrip: TrackTrip | null;
   eta: Eta | null;
+  /** morning* = first UP trip of the day, return* = first DOWN trip (server field names). */
   summary: {
     morningStart: string | null; morningEnd: string | null;
     returnStart: string | null; returnEnd: string | null;
@@ -370,7 +495,7 @@ export interface TrackData {
   days: { trip_date: string; trips: number }[];
 }
 
-/** A status message a driver sent for the running trip (GET /buses/:id/messages). */
+/** A status message the crew sent for the running trip (GET /buses/:id/messages). */
 export type DriverMessageKind = "TRAFFIC" | "BREAKDOWN" | "LATE" | "OTHER";
 export interface DriverMessage {
   id?: number;
@@ -390,12 +515,15 @@ export interface BusMessageEvent {
   at: string;
 }
 
-/** Payload of the "admin:sos" socket event. */
+/** Payload of the "admin:sos" socket event. kind 'PASSENGER' = passenger SOS, otherwise crew SOS. */
 export interface SosEvent {
-  busId: number;
-  busNumber: string;
-  driverName: string;
+  kind?: "PASSENGER" | "CREW";
+  busId: number | null;
+  busNumber: string | null;
+  driverName: string | null;
   driverPhone: string | null;
+  passengerName?: string | null;
+  passengerPhone?: string | null;
   note: string | null;
   latitude: number | null;
   longitude: number | null;
@@ -404,33 +532,36 @@ export interface SosEvent {
   alertId: number | null;
 }
 
-/** POST /students/bulk */
-export interface BulkStudentInput {
-  name: string;
-  student_id: string;
-  password: string;
-  email?: string;
-  phone?: string;
-  department?: string;
-  year?: number;
-  bus_number?: string;
-  stop_name?: string;
-}
-export interface BulkStudentResult {
-  added: number;
-  failed: number;
-  results: { row: number; studentId: string; ok: boolean; error?: string }[];
+/** Payload of the "trip:crew" socket event (a crew member joined or left a running trip). */
+export interface TripCrewEvent {
+  tripId: number;
+  busId: number;
+  crewName: string;
+  crewRole: CrewRole;
+  joined: boolean;
 }
 
+// ---------- Reports ----------
+/** Trip-log counts for the month (per bus and in totals). */
+export interface MonthlyOpsCounts {
+  route_changes?: number;
+  long_stops?: number;
+  late_trips?: number;
+  location_off?: number;
+  not_started?: number;
+  not_parked?: number;
+}
 /** GET /reports/monthly?month=YYYY-MM */
-export interface MonthlyReportTotals {
+export interface MonthlyReportTotals extends MonthlyOpsCounts {
   trips: number; completed: number; distance_km: number; late_starts: number;
+  up_trips: number; down_trips: number; passengers: number;
   overspeed: number; offline: number; off_route: number; emergencies: number; delay_messages: number;
   on_time_pct: number | null;
 }
-export interface MonthlyReportBus {
+export interface MonthlyReportBus extends MonthlyOpsCounts {
   bus_id: number; bus_number: string;
-  trips: number; completed: number; morning_trips: number; evening_trips: number;
+  trips: number; completed: number; up_trips: number; down_trips: number;
+  passengers: number; peak_onboard: number;
   distance_km: number; avg_minutes: number | null; scheduled: number; late_starts: number; on_time_pct: number | null;
   overspeed: number; offline: number; off_route: number; emergencies: number; delay_messages: number;
 }
@@ -442,17 +573,37 @@ export interface MonthlyReport {
   buses: MonthlyReportBus[];
 }
 
-// ---------- Monthly report: transport counts (added with /ops; merged into the interfaces above) ----------
-/** Per bus and in totals: Trip-log counts for the month. Optional so older servers still type-check. */
-export interface MonthlyOpsCounts {
-  route_changes?: number;
-  long_stops?: number;
-  late_trips?: number;
-  location_off?: number;
-  not_started?: number;
-  not_parked?: number;
+export type BehaviourRating = "GOOD" | "FAIR" | "POOR";
+/** GET /reports/behaviour?month= */
+export interface BehaviourRow {
+  crew_id: number;
+  name: string;
+  staff_id: string;
+  crew_role: CrewRole;
+  depot: string | null;
+  trips: number;
+  distance_km: number;
+  overspeed: number;
+  harsh_brake: number;
+  harsh_accel: number;
+  top_speed: number | null;
+  events: number;
+  events_per_100km: number | null;
+  score: number | null;
+  rating: BehaviourRating | null;
 }
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface MonthlyReportTotals extends MonthlyOpsCounts {}
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
-export interface MonthlyReportBus extends MonthlyOpsCounts {}
+export interface BehaviourReport { month: string; drivers: BehaviourRow[] }
+
+/** GET /reports/crowd?month= */
+export interface CrowdRouteRow {
+  route_id: number;
+  route_number: string | null;
+  route_name: string;
+  trips: number;
+  passengers: number;
+  avg_onboard: number;
+  peak_onboard: number;
+  avg_occupancy_pct: number | null;
+}
+export interface CrowdHourRow { hour: number; avg_onboard: number; peak_onboard: number }
+export interface CrowdReport { month: string; routes: CrowdRouteRow[]; hours: CrowdHourRow[] }

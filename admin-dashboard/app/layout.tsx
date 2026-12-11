@@ -7,8 +7,8 @@ import { themeInitScript } from "@/components/ThemeToggle";
 const jakarta = Plus_Jakarta_Sans({ subsets: ["latin"], variable: "--font-jakarta", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "BusMate Admin · Smart College Transport",
-  description: "Know Your Bus. Know Your Time. College transportation technology prototype.",
+  title: "BusMate · Government bus tracking",
+  description: "Depot portal for live government bus tracking, timetables, crowd and alerts.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

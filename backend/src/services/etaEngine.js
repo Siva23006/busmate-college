@@ -9,30 +9,30 @@
 // It is always an ESTIMATE; clients must label it "Estimated arrival".
 const { buildPolyline, locateOnPolyline } = require('../utils/geo');
 
-const DIRECTIONS = ['TO_COLLEGE', 'FROM_COLLEGE'];
+const DIRECTIONS = ['UP', 'DOWN'];
 
 /**
- * Stops in the order the bus visits them. They are stored in TO_COLLEGE order
- * (last stop = college), so a FROM_COLLEGE trip visits them in reverse.
+ * Stops in the order the bus visits them. They are stored in UP order
+ * (last stop = college), so a DOWN trip visits them in reverse.
  * Each stop gets travel_order: its number along this direction (1 = first stop visited).
  */
-function stopsInTravelOrder(stops, direction = 'TO_COLLEGE') {
+function stopsInTravelOrder(stops, direction = 'UP') {
   const ordered = [...stops].sort((a, b) => a.stop_order - b.stop_order);
-  if (direction !== 'FROM_COLLEGE') return ordered.map((s) => ({ ...s, travel_order: s.stop_order }));
+  if (direction !== 'DOWN') return ordered.map((s) => ({ ...s, travel_order: s.stop_order }));
   return ordered.reverse().map((s, i) => ({ ...s, travel_order: i + 1 }));
 }
 
 /**
- * Build route geometry. path: optional [[lat,lng],...] in TO_COLLEGE order; stops as stored.
- * For FROM_COLLEGE both the stop order and the path are reversed.
+ * Build route geometry. path: optional [[lat,lng],...] in UP order; stops as stored.
+ * For DOWN both the stop order and the path are reversed.
  * Returns { poly, stops: [{...stop, travel_order, along}] } with stops in travel order.
  */
-function buildRouteGeometry(path, stops, direction = 'TO_COLLEGE') {
+function buildRouteGeometry(path, stops, direction = 'UP') {
   const ordered = stopsInTravelOrder(stops, direction);
   const points = Array.isArray(path) && path.length >= 2
     ? path.map(([lat, lng]) => ({ lat: Number(lat), lng: Number(lng) }))
     : ordered.map((s) => ({ lat: Number(s.latitude), lng: Number(s.longitude) }));
-  if (direction === 'FROM_COLLEGE' && Array.isArray(path) && path.length >= 2) points.reverse();
+  if (direction === 'DOWN' && Array.isArray(path) && path.length >= 2) points.reverse();
   const poly = buildPolyline(points);
   let previous = -Infinity;
   const withAlong = ordered.map((s) => {

@@ -26,7 +26,14 @@ const register = z.object({
   email,
   phone: optText(30),
   password,
-  role: z.enum(['ADMIN', 'DRIVER', 'STUDENT']),
+  role: z.enum(['ADMIN', 'DRIVER']),
+});
+// Passengers sign themselves up. Mobile: 10 digits (+91 / spaces allowed).
+const signup = z.object({
+  name: text(100),
+  phone: z.string().trim().refine((v) => /^\+?\d[\d\s-]{8,15}$/.test(v) && v.replace(/\D/g, '').length >= 10, 'Enter a valid 10-digit mobile number'),
+  email,
+  password,
 });
 
 // ---------- Buses ----------
@@ -34,7 +41,11 @@ const busStatus = z.enum(['ACTIVE', 'INACTIVE', 'MAINTENANCE', 'OFFLINE']);
 const busCreate = z.object({
   bus_number: text(50),
   registration_number: optText(50),
+  // seats = seated passengers; capacity = seated + standing.
+  seats: z.coerce.number().int().min(5).max(120).optional(),
   capacity: z.coerce.number().int().positive().max(200).optional().nullable(),
+  bus_type: z.enum(['TOWN', 'MOFUSSIL', 'EXPRESS', 'DELUXE', 'AC']).optional(),
+  depot: optText(100),
   status: busStatus.optional(),
   driver_id: optionalId,
   route_id: optionalId,
@@ -44,13 +55,13 @@ const busUpdate = busCreate.partial();
 // ---------- Routes & stops ----------
 const routeCreate = z.object({
   route_name: text(100),
+  route_number: optText(20),
+  route_type: z.enum(['TOWN', 'MOFUSSIL', 'EXPRESS', 'DELUXE', 'AC']).optional(),
   description: optText(),
   start_location: optText(200),
   destination: optText(200),
   path: z.array(z.tuple([lat, lng])).min(2).max(5000).optional().nullable(),
   active: z.boolean().optional(),
-  morning_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Use HH:MM').optional().nullable(),
-  evening_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Use HH:MM').optional().nullable(),
 });
 const routeUpdate = routeCreate.partial();
 
@@ -62,6 +73,8 @@ const stopCreate = z.object({
   stop_order: z.coerce.number().int().min(1).optional(),
   geofence_radius: z.coerce.number().int().min(10).max(2000).optional(),
   estimated_time: z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Use HH:MM').optional().nullable(),
+  // Timetable minutes from the start terminus (UP direction).
+  minutes_from_start: z.coerce.number().int().min(0).max(2880).optional().nullable(),
 });
 const stopUpdate = stopCreate.omit({ route_id: true }).partial();
 const stopReorder = z.object({ stopIds: z.array(id).min(1) });
@@ -76,34 +89,15 @@ const driverCreate = z.object({
   employee_id: text(50),
   license_number: optText(50),
   status: z.enum(['ACTIVE', 'INACTIVE']).optional(),
+  crew_role: z.enum(['DRIVER', 'CONDUCTOR']).optional(),
+  depot: optText(100),
   bus_id: optionalId,
 });
 const driverUpdate = driverCreate.partial().extend({ password: password.optional() });
 
-// ---------- Students ----------
-const studentCreate = z.object({
-  name: text(),
-  email: email.optional().nullable(),
-  phone: optText(30),
-  password,
-  student_id: text(50),
-  department: optText(100),
-  year: z.coerce.number().int().min(1).max(6).optional().nullable(),
-  assigned_route_id: optionalId,
-  assigned_stop_id: optionalId,
-  assigned_bus_id: optionalId,
-});
-const studentUpdate = studentCreate.partial().extend({ password: password.optional() });
-const studentsQuery = z.object({
-  search: z.string().trim().max(100).optional(),
-  department: z.string().trim().max(100).optional(),
-  year: z.coerce.number().int().optional(),
-  routeId: id.optional(),
-});
-
 // ---------- Trips & tracking ----------
-const direction = z.enum(['TO_COLLEGE', 'FROM_COLLEGE']);
-const tripStart = z.object({ busId: id, simulation: z.boolean().optional(), direction: direction.default('TO_COLLEGE') });
+const direction = z.enum(['UP', 'DOWN']);
+const tripStart = z.object({ busId: id, simulation: z.boolean().optional(), direction: direction.default('UP') });
 const tripEnd = z.object({ tripId: id });
 const tripsQuery = z.object({
   status: z.enum(['SCHEDULED', 'ACTIVE', 'COMPLETED', 'CANCELLED']).optional(),
@@ -111,6 +105,115 @@ const tripsQuery = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   offset: z.coerce.number().int().min(0).default(0),
+});
+
+const point = z.object({
+  latitude: lat,
+  longitude: lng,
+  accuracy: z.coerce.number().min(0).max(100000).nullable().optional(),
+  speed: z.coerce.number().min(0).max(100).nullable().optional(),
+  heading: z.coerce.number().min(0).max(360).nullable().optional(),
+  timestamp: z.union([z.coerce.number(), z.string()]).optional(),
+});
+// Points saved while offline (low network), sent together.
+const locationBatch = z.object({
+  busId: id,
+  tripId: id,
+  source: z.enum(['CREW', 'POS']).optional(),
+  points: z.array(point).min(1).max(300),
+});
+
+// ---------- Crew ----------
+const dutyStart = z.object({
+  busId: id.optional(),
+  busNumber: z.string().trim().min(2).max(30).optional(),
+  routeId: id.optional(),
+  direction: direction.default('UP'),
+  simulation: z.boolean().optional(),
+}).refine((v) => v.busId || v.busNumber, { message: 'Enter the bus number' });
+const ticketType = z.enum(['REGULAR', 'CONCESSION', 'PASS', 'LUGGAGE', 'FREE']);
+const tickets = z.object({
+  tripId: id,
+  tickets: z.array(z.object({
+    clientId: z.string().trim().min(6).max(64),
+    fromStopId: id.optional().nullable(),
+    toStopId: id.optional().nullable(),
+    passengers: z.coerce.number().int().min(1).max(60).default(1),
+    type: ticketType.default('REGULAR'),
+    fare: z.coerce.number().min(0).max(100000).optional().nullable(),
+    issuedAt: z.union([z.coerce.number(), z.string()]).optional(),
+    latitude: lat.optional().nullable(),
+    longitude: lng.optional().nullable(),
+    accuracy: z.coerce.number().min(0).max(100000).optional().nullable(),
+  })).min(1).max(500),
+});
+const crowdAdjust = z.object({ tripId: id, delta: z.coerce.number().int().min(-60).max(60).refine((v) => v !== 0, 'Use +1 or -1') });
+const drivingEvents = z.object({
+  tripId: id,
+  events: z.array(z.object({
+    type: z.enum(['HARSH_BRAKE', 'HARSH_ACCEL']),
+    value: z.coerce.number().min(0).max(100).optional().nullable(),        // m/s^2
+    speedKmh: z.coerce.number().min(0).max(250).optional().nullable(),
+    latitude: lat.optional().nullable(),
+    longitude: lng.optional().nullable(),
+    at: z.union([z.coerce.number(), z.string()]).optional(),
+  })).min(1).max(100),
+});
+
+// ---------- Passengers ----------
+const passengerStopsQuery = z.object({ q: z.string().trim().max(100).optional(), lat: lat.optional(), lng: lng.optional() });
+const searchQuery = z.object({ from: text(100), to: z.string().trim().max(100).optional() });
+const busNumberQuery = z.object({ number: z.string().trim().min(2).max(30) });
+const watchCreate = z.object({
+  busId: id,
+  boardingStopId: id.optional().nullable(),
+  destinationStopId: id.optional().nullable(),
+  mode: z.enum(['WAITING', 'ONBOARD']).default('WAITING'),
+  alertMinutes: z.coerce.number().int().min(1).max(60).default(10),
+  alertKm: z.coerce.number().min(0.5).max(10).default(2),
+});
+const watchUpdate = z.object({
+  mode: z.enum(['WAITING', 'ONBOARD']).optional(),
+  boardingStopId: id.optional().nullable(),
+  destinationStopId: id.optional().nullable(),
+  alertMinutes: z.coerce.number().int().min(1).max(60).optional(),
+  alertKm: z.coerce.number().min(0.5).max(10).optional(),
+});
+const passengerSos = z.object({
+  watchId: id.optional(),
+  busId: id.optional(),
+  latitude: lat.optional().nullable(),
+  longitude: lng.optional().nullable(),
+  note: optText(300),
+});
+const passengerLocation = point.extend({ watchId: id });
+const lostCreate = z.object({
+  busId: id.optional(),
+  busNumber: z.string().trim().max(30).optional(),
+  travelDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  item: text(100),
+  description: optText(1000),
+  contactPhone: optText(30),
+});
+const lostQuery = z.object({ status: z.enum(['OPEN', 'FOUND', 'RETURNED', 'CLOSED']).optional() });
+const lostUpdate = z.object({
+  status: z.enum(['OPEN', 'FOUND', 'RETURNED', 'CLOSED']).optional(),
+  adminNote: optText(1000),
+});
+const passengersQuery = z.object({ q: z.string().trim().max(100).optional() });
+const passengerUpdate = z.object({ is_active: z.boolean() });
+const hhmm2 = z.string().regex(/^\d{2}:\d{2}(:\d{2})?$/, 'Use HH:MM');
+const scheduleCreate = z.object({
+  direction: direction.default('UP'),
+  departure_time: hhmm2,
+  bus_id: optionalId,
+  active: z.boolean().optional(),
+});
+const scheduleUpdate = z.object({
+  direction: direction.optional(),
+  departure_time: hhmm2.optional(),
+  bus_id: optionalId,
+  active: z.boolean().optional(),
 });
 
 const location = z.object({
@@ -147,19 +250,6 @@ const driverDelay = z.object({
   kind: z.enum(['TRAFFIC', 'BREAKDOWN', 'LATE', 'OTHER']),
   minutes: z.coerce.number().int().min(1).max(180).optional().nullable(),
   note: optText(300),
-});
-const bulkStudents = z.object({
-  students: z.array(z.object({
-    name: text(),
-    student_id: text(50),
-    password: z.string().min(8, 'Password must be at least 8 characters').max(128),
-    email: z.string().trim().email().max(200).optional().nullable().or(z.literal('')),
-    phone: optText(30),
-    department: optText(100),
-    year: z.coerce.number().int().min(1).max(10).optional().nullable(),
-    bus_number: optText(50),
-    stop_name: optText(100),
-  })).min(1).max(1000),
 });
 const reportQuery = z.object({ month: z.string().regex(/^\d{4}-\d{2}$/, 'Use YYYY-MM') });
 const updateMe = z.object({
@@ -227,6 +317,7 @@ const bulkStops = z.object({
     latitude: lat,
     longitude: lng,
     estimated_time: hhmm.optional().nullable(),
+    minutes_from_start: z.coerce.number().int().min(0).max(2880).optional().nullable(),
     geofence_radius: z.coerce.number().int().min(10).max(2000).optional().nullable(),
   })).min(1).max(200),
   removeMissing: z.boolean().optional(),
@@ -235,7 +326,7 @@ const opsSettings = z.object({
   lateAlertMinutes: z.coerce.number().int().min(3).max(60).optional(),
   longStopMinutes: z.coerce.number().int().min(3).max(60).optional(),
   offRouteAlertKm: z.coerce.number().min(0.5).max(20).optional(),
-  offRouteAlertEvening: z.boolean().optional(),
+  offRouteAlertBothWays: z.boolean().optional(),
 });
 
 module.exports = {
@@ -244,7 +335,10 @@ module.exports = {
   idParam, login, forgotPassword, changePassword, register,
   busCreate, busUpdate,
   routeCreate, routeUpdate, stopCreate, stopUpdate, stopReorder, stopsQuery,
-  driverCreate, driverUpdate, studentCreate, studentUpdate, studentsQuery,
-  tripStart, tripEnd, tripsQuery, location,
-  fcmToken, notificationPrefs, alertSettings, sos, driverDelay, bulkStudents, reportQuery, updateMe, chooseStop, chooseBus,
+  driverCreate, driverUpdate, signup,
+  tripStart, tripEnd, tripsQuery, location, locationBatch,
+  dutyStart, tickets, crowdAdjust, drivingEvents,
+  passengerStopsQuery, searchQuery, busNumberQuery, watchCreate, watchUpdate, passengerSos, passengerLocation,
+  lostCreate, lostQuery, lostUpdate, passengersQuery, passengerUpdate, scheduleCreate, scheduleUpdate,
+  fcmToken, notificationPrefs, alertSettings, sos, driverDelay, reportQuery, updateMe, chooseStop, chooseBus,
 };

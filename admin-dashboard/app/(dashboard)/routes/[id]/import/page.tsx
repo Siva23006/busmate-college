@@ -20,11 +20,11 @@ export default function ImportRouteSheetPage() {
       <Link href={`/routes/${id}`} className="text-muted mb-2 inline-flex items-center gap-1 text-xs font-medium hover:text-[var(--text)]">
         <ArrowLeft className="h-3.5 w-3.5" /> {r ? r.route_name : "Back to route"}
       </Link>
-      <PageHeader title="Import route sheet"
-        subtitle={r ? `Paste the stops of ${r.route_name} with their morning times. We find each one on the map; you check and save.` : "Paste the stops with their morning times."} />
+      <PageHeader title="Import stops"
+        subtitle={r ? `Paste the stops of ${r.route_number ? `route ${r.route_number}` : r.route_name} with minutes from the start. We find each one on the map; you check and save.` : "Paste the stops with minutes from the start."} />
       {route.error ? <ErrorBox message={route.error} onRetry={route.reload} />
         : !r ? <Skeleton className="h-80" />
-          : !isAdmin ? <Card><EmptyState icon={Lock} title="Only admins can import a route sheet" text="Ask a college admin to update this route's stops." /></Card>
+          : !isAdmin ? <Card><EmptyState icon={Lock} title="Only admins can import stops" text="Ask an admin to update this route's stops." /></Card>
             : <RouteSheetImport route={r} />}
     </>
   );

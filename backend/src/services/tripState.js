@@ -2,9 +2,9 @@
 const db = require('../config/db');
 const tripModel = require('../models/tripModel');
 const driverModel = require('../models/driverModel');
-const studentModel = require('../models/studentModel');
 
-const STUDENT_REFRESH_MS = 5 * 60 * 1000;
+// Passengers watching the bus change often (they set and end alerts), so reload every minute.
+const WATCHERS_REFRESH_MS = 60 * 1000;
 const states = new Map();
 
 async function load(tripId) {
@@ -13,10 +13,15 @@ async function load(tripId) {
   const trip = await tripModel.findById(tripId);
   if (!trip || trip.status !== 'ACTIVE') return null;
   const driver = trip.driver_id ? await driverModel.findById(trip.driver_id) : null;
+  const crewUserIds = await loadCrew(tripId);
   const { rows: events } = await db.query('SELECT * FROM trip_stop_events WHERE trip_id = $1', [tripId]);
   const state = {
     trip,
     driverUserId: driver ? String(driver.user_id) : null,
+    // Everyone on duty on this trip (driver and conductor) may send its location and tickets.
+    crewUserIds,
+    // Latest point time per source: CREW phone, POS (ticket machine), PASSENGER phones.
+    lastSourceAt: {},
     lastAlong: -Infinity,
     lastTimestamp: 0,
     lastReliable: null,
@@ -36,9 +41,24 @@ async function load(tripId) {
   return state;
 }
 
+async function loadCrew(tripId) {
+  const { rows } = await db.query(
+    `SELECT d.user_id FROM trip_crew tc JOIN drivers d ON d.id = tc.crew_id
+      WHERE tc.trip_id = $1 AND tc.left_at IS NULL`, [tripId]);
+  return new Set(rows.map((r) => String(r.user_id)));
+}
+
+/** A crew member joined or left: reload who may send for this trip. */
+async function refreshCrew(tripId) {
+  const st = states.get(String(tripId));
+  if (st) st.crewUserIds = await loadCrew(tripId);
+}
+
+/** Passengers watching this bus (notification recipients). Named "students" for older callers. */
 async function students(state) {
-  if (Date.now() - state.studentsLoadedAt > STUDENT_REFRESH_MS) {
-    state.students = await studentModel.listForBus(state.trip.bus_id, state.trip.route_id);
+  if (Date.now() - state.studentsLoadedAt > WATCHERS_REFRESH_MS) {
+    // eslint-disable-next-line global-require
+    state.students = await require('./passengerService').watchersForBus(state.trip.bus_id);
     state.studentsLoadedAt = Date.now();
   }
   return state.students;
@@ -47,4 +67,4 @@ async function students(state) {
 function drop(tripId) { states.delete(String(tripId)); }
 function all() { return [...states.values()]; }
 
-module.exports = { load, students, drop, all };
+module.exports = { load, students, watchers: students, refreshCrew, drop, all };

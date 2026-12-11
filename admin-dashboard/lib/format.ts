@@ -37,25 +37,41 @@ export function kmh(mps: number | null | undefined): string {
   return `${Math.round(mps * 3.6)} km/h`;
 }
 
-/** "To College" / "From College" for a trip direction. */
+/** "UP" / "DOWN" for a trip direction (UP = start terminus -> destination). */
 export function directionLabel(direction: string | null | undefined): string {
-  return direction === "FROM_COLLEGE" ? "From College" : "To College";
+  return direction === "DOWN" ? "DOWN" : "UP";
 }
 
 /**
- * Real place names for a trip. The admin sets each route's home area (start_location, e.g. Redhills)
- * and college (destination). Morning: home -> college. Evening: college -> home.
+ * Place names for a trip. The route has a start terminus (start_location) and a destination.
+ * UP: start -> destination. DOWN: destination -> start.
  */
-export function tripEnds(direction: string | null | undefined, home?: string | null, college?: string | null) {
-  const h = home?.trim() || "Home area";
-  const c = college?.trim() || "College";
-  return direction === "FROM_COLLEGE" ? { from: c, to: h } : { from: h, to: c };
+export function tripEnds(direction: string | null | undefined, start?: string | null, destination?: string | null) {
+  const a = start?.trim() || "Start";
+  const b = destination?.trim() || "Destination";
+  return direction === "DOWN" ? { from: b, to: a } : { from: a, to: b };
 }
 
-/** "Morning · Redhills → Dr. MGR University" */
-export function tripTitle(direction: string | null | undefined, home?: string | null, college?: string | null): string {
-  const { from, to } = tripEnds(direction, home, college);
-  return `${direction === "FROM_COLLEGE" ? "Evening" : "Morning"} · ${from} → ${to}`;
+/** "Redhills → Broadway" for a trip in its direction. */
+export function tripTitle(direction: string | null | undefined, start?: string | null, destination?: string | null): string {
+  const { from, to } = tripEnds(direction, start, destination);
+  return `${from} → ${to}`;
+}
+
+/** "57 · Redhills - Broadway" (number first when the route has one). */
+export function routeLabel(number: string | null | undefined, name: string | null | undefined): string {
+  const n = number?.trim();
+  const nm = name?.trim();
+  if (n && nm) return `${n} · ${nm}`;
+  return n || nm || "-";
+}
+
+/** "35 min" / "2 h 05 min" from a number of minutes. */
+export function minutesText(m: number | null | undefined): string {
+  if (m == null) return "-";
+  const r = Math.round(m);
+  if (r < 60) return `${r} min`;
+  return `${Math.floor(r / 60)} h ${String(r % 60).padStart(2, "0")} min`;
 }
 
 /** "07:30:00" -> "7:30 AM" */
@@ -75,8 +91,9 @@ export function etaMinutes(seconds: number | null | undefined): string {
 }
 
 const ALERT_TITLES: Record<string, string> = {
-  GPS_POOR: "Poor GPS accuracy", BUS_OFFLINE: "Bus offline", OVERSPEED: "Overspeed", ROUTE_DEVIATION: "Off route", SOS: "SOS / emergency", BREAKDOWN: "Bus breakdown",
-  LATE: "Running late", LONG_STOP: "Stopped 10+ min", LOCATION_OFF: "Location turned off", NOT_STARTED: "Trip not started", NOT_PARKED: "Not parked",
+  GPS_POOR: "Poor GPS accuracy", BUS_OFFLINE: "Bus offline", OVERSPEED: "Overspeed", ROUTE_DEVIATION: "Off route", SOS: "Crew SOS", BREAKDOWN: "Bus breakdown",
+  LATE: "Running late", LONG_STOP: "Long stop", LOCATION_OFF: "Location turned off", NOT_STARTED: "Trip not started", NOT_PARKED: "Not parked",
+  PASSENGER_SOS: "Passenger SOS", HARSH_DRIVING: "Harsh driving",
 };
 /** Plain-language alert title: "BUS_OFFLINE" -> "Bus offline". */
 export function alertTitle(type: string): string {

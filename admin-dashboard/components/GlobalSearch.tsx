@@ -1,10 +1,11 @@
 "use client";
-// Top-bar search: finds pages, buses, drivers and routes. Ctrl+K (or Cmd+K, or "/") focuses it.
+// Top-bar search: finds pages, buses, crew and routes. Ctrl+K (or Cmd+K, or "/") focuses it.
 // Enter with no exact pick opens Track Bus with the text as the search.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Bus, CornerDownLeft, Route as RouteIcon, Search, UserRound } from "lucide-react";
-import { busApi, driverApi, routeApi } from "@/services/busmate";
+import { busApi, crewApi, routeApi } from "@/services/busmate";
+import { routeLabel } from "@/lib/format";
 import type { Bus as BusT, Driver, Route } from "@/types";
 import { cn } from "./ui";
 
@@ -45,7 +46,7 @@ export function GlobalSearch({ pages }: { pages: SearchPage[] }) {
     loadingRef.current = true;
     Promise.all([
       busApi.list().then((r) => r.buses).catch(() => [] as BusT[]),
-      driverApi.list().then((r) => r.drivers).catch(() => [] as Driver[]),
+      crewApi.list().then((r) => r.drivers).catch(() => [] as Driver[]),
       routeApi.list().then((r) => r.routes).catch(() => [] as Route[]),
     ]).then(([buses, drivers, routes]) => setData({ buses, drivers, routes })).finally(() => { loadingRef.current = false; });
   }
@@ -55,12 +56,12 @@ export function GlobalSearch({ pages }: { pages: SearchPage[] }) {
     if (!s) return [];
     const has = (...v: (string | null | undefined)[]) => v.some((x) => x?.toLowerCase().includes(s));
     const out: Item[] = [];
-    data?.buses.filter((b) => has(b.bus_number, b.registration_number, b.driver_name, b.route_name)).slice(0, 5).forEach((b) =>
-      out.push({ key: `b${b.id}`, label: b.bus_number, sub: `${b.route_name ?? "No route"} · ${b.driver_name ?? "No driver"}`, href: `/track?bus=${b.id}`, icon: Bus, group: "Buses", track: { bus: b.id } }));
+    data?.buses.filter((b) => has(b.bus_number, b.registration_number, b.route_name, b.route_number, b.depot)).slice(0, 5).forEach((b) =>
+      out.push({ key: `b${b.id}`, label: b.bus_number, sub: `${b.route_number || b.route_name ? routeLabel(b.route_number, b.route_name) : "No route"}${b.depot ? ` · ${b.depot}` : ""}`, href: `/track?bus=${b.id}`, icon: Bus, group: "Buses", track: { bus: b.id } }));
     data?.drivers.filter((d) => has(d.name, d.employee_id, d.phone)).slice(0, 3).forEach((d) =>
-      out.push({ key: `d${d.id}`, label: d.name, sub: `${d.employee_id}${d.bus_number ? ` · ${d.bus_number}` : ""}`, href: d.bus_id ? `/track?bus=${d.bus_id}` : "/drivers", icon: UserRound, group: "Drivers", track: d.bus_id ? { bus: d.bus_id } : undefined }));
-    data?.routes.filter((r) => has(r.route_name, r.start_location, r.destination)).slice(0, 3).forEach((r) =>
-      out.push({ key: `r${r.id}`, label: r.route_name, sub: `${r.start_location ?? "-"} → ${r.destination ?? "-"}`, href: `/routes/${r.id}`, icon: RouteIcon, group: "Routes" }));
+      out.push({ key: `d${d.id}`, label: d.name, sub: `${d.crew_role === "CONDUCTOR" ? "Conductor" : "Driver"} · ${d.employee_id}${d.bus_number ? ` · ${d.bus_number}` : ""}`, href: d.bus_id ? `/track?bus=${d.bus_id}` : "/crew", icon: UserRound, group: "Crew", track: d.bus_id ? { bus: d.bus_id } : undefined }));
+    data?.routes.filter((r) => has(r.route_name, r.route_number, r.start_location, r.destination)).slice(0, 3).forEach((r) =>
+      out.push({ key: `r${r.id}`, label: routeLabel(r.route_number, r.route_name), sub: `${r.start_location ?? "-"} → ${r.destination ?? "-"}`, href: `/routes/${r.id}`, icon: RouteIcon, group: "Routes" }));
     pages.filter((p) => has(p.label, p.hint)).slice(0, 4).forEach((p) =>
       out.push({ key: `p${p.href}`, label: p.label, sub: p.hint ?? "Page", href: p.href, icon: p.icon, group: "Pages" }));
     return out;
@@ -95,8 +96,8 @@ export function GlobalSearch({ pages }: { pages: SearchPage[] }) {
           else if (e.key === "Enter") { e.preventDefault(); go(items[active]); }
           else if (e.key === "Escape") { setOpen(false); inputRef.current?.blur(); }
         }}
-        placeholder="Search buses, drivers, routes…"
-        aria-label="Search buses, drivers and routes"
+        placeholder="Search buses, crew, routes…"
+        aria-label="Search buses, crew and routes"
         className="h-9 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-2)] pl-9 pr-16 text-[13px] outline-none transition placeholder:text-[var(--subtle)] hover:border-[var(--border-strong)] focus:border-primary focus:bg-[var(--surface)] focus:ring-2 focus:ring-primary/20"
       />
       <kbd className="text-muted pointer-events-none absolute right-2 top-1/2 hidden -translate-y-1/2 rounded-md border border-[var(--border)] bg-[var(--surface)] px-1.5 py-0.5 font-sans text-[10px] font-semibold sm:block">Ctrl K</kbd>

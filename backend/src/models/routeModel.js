@@ -24,7 +24,7 @@ async function listStops(routeId) {
   return rows;
 }
 
-const ROUTE_FIELDS = ['route_name', 'description', 'start_location', 'destination', 'path', 'active', 'morning_time', 'evening_time'];
+const ROUTE_FIELDS = ['route_name', 'route_number', 'route_type', 'description', 'start_location', 'destination', 'path', 'active'];
 const prep = (c, v) => (c === 'path' && v != null ? JSON.stringify(v) : v);
 
 async function create(data) {
@@ -54,7 +54,7 @@ async function remove(id) {
 }
 
 // ---------- stops ----------
-const STOP_FIELDS = ['stop_name', 'latitude', 'longitude', 'stop_order', 'geofence_radius', 'estimated_time'];
+const STOP_FIELDS = ['stop_name', 'latitude', 'longitude', 'stop_order', 'geofence_radius', 'estimated_time', 'minutes_from_start'];
 
 async function findStop(id) {
   const { rows } = await db.query('SELECT * FROM stops WHERE id = $1', [id]);
@@ -68,9 +68,9 @@ async function createStop(data) {
     order = rows[0].next;
   }
   const { rows } = await db.query(
-    `INSERT INTO stops (route_id, stop_name, latitude, longitude, stop_order, geofence_radius, estimated_time)
-     VALUES ($1,$2,$3,$4,$5,COALESCE($6,100),$7) RETURNING *`,
-    [data.route_id, data.stop_name, data.latitude, data.longitude, order, data.geofence_radius ?? null, data.estimated_time ?? null],
+    `INSERT INTO stops (route_id, stop_name, latitude, longitude, stop_order, geofence_radius, estimated_time, minutes_from_start)
+     VALUES ($1,$2,$3,$4,$5,COALESCE($6,100),$7,$8) RETURNING *`,
+    [data.route_id, data.stop_name, data.latitude, data.longitude, order, data.geofence_radius ?? null, data.estimated_time ?? null, data.minutes_from_start ?? null],
   );
   return rows[0];
 }

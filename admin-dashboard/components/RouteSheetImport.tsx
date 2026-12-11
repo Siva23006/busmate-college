@@ -1,16 +1,16 @@
 "use client";
-// Import a route sheet: paste stop names + morning times, find each stop on the map (Google Geocoder),
-// fix anything that looks wrong, then save them as the route's stops in that order.
+// Import a stop list: paste stop names with minutes from the start (or clock times of one run), find each stop
+// on the map (Google Geocoder), fix anything that looks wrong, then save them as the route's stops in that order.
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle, ArrowDown, ArrowLeft, ArrowUp, CheckCircle2, ClipboardList, Loader2, MapPin, MousePointerClick, Plus, Search, X,
 } from "lucide-react";
-import { opsApi, routeApi } from "@/services/busmate";
+import { opsApi, routeApi, stopApi } from "@/services/busmate";
 import { errorMessage } from "@/lib/api";
 import { GOOGLE_MAPS_API_KEY } from "@/lib/config";
 import { timeOfDay } from "@/lib/format";
-import { parseRouteSheet } from "@/lib/routeSheet";
+import { parseMinutes, parseRouteSheet, parseTime } from "@/lib/routeSheet";
 import type { Route, RouteSheetStop } from "@/types";
 import {
   FitBounds, GeocoderBridge, GeocodeError, MapView, NumberedMarker, Polyline, distanceM,
@@ -22,8 +22,8 @@ type RowStatus = "pending" | "searching" | "found" | "notfound" | "manual" | "gi
 interface Row {
   key: string;
   name: string;
-  /** "HH:MM" or "". */
-  time: string;
+  /** Minutes from the start ("25") or a clock time ("06:45"), as typed. "" = no timing. */
+  when: string;
   pos: LatLng | null;
   address: string | null;
   status: RowStatus;
@@ -33,9 +33,26 @@ interface Row {
 const FAR_M = 15000;
 const GAP_MS = 260; // ~4 lookups per second
 const AREA_KEY = "busmate_sheet_area";
-const EXAMPLE = "Redhills Bus Stand, 6:45\nPuzhal 6:52 AM\nMadhavaram - 7.05\nMoolakadai 7:12\nCollege main gate 7:45";
+const EXAMPLE = "Redhills, 0\nPuzhal, 8\nMadhavaram, 15\nMoolakadai, 22\nBroadway, 45";
 const norm = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ");
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Minutes ("25", "+25", "25 min") or a clock time ("06:45", "6:45 AM") from what was typed. */
+function readWhen(raw: string): { minutes: number | null; time: string | null; bad: boolean } {
+  const v = raw.trim();
+  if (!v) return { minutes: null, time: null, bad: false };
+  const minutes = parseMinutes(v);
+  if (minutes != null) return { minutes, time: null, bad: false };
+  const time = parseTime(v);
+  return { minutes: null, time, bad: !time };
+}
+function whenText(raw: string): string {
+  const w = readWhen(raw);
+  if (w.minutes != null) return `+${w.minutes} min from start`;
+  if (w.time) return timeOfDay(w.time);
+  return w.bad ? "Not a number or time" : "No time";
+}
+const whenOf = (s: { time: string; minutes?: number }) => (s.minutes != null ? String(s.minutes) : s.time);
 const textareaCls = "w-full rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 py-2 font-mono text-[13px] leading-6 text-[var(--text)] outline-none transition placeholder:text-[var(--subtle)] hover:border-[var(--border-strong)] focus:border-primary focus:ring-2 focus:ring-primary/20";
 
 function readArea(fallback: string): string {
@@ -100,12 +117,12 @@ export function RouteSheetImport({ route }: { route: Route }) {
     const next: Row[] = parsed.stops.map((s) => {
       const known = existingByName[norm(s.name)];
       if (s.latitude != null && s.longitude != null) {
-        return { key: newKey(), name: s.name, time: s.time, pos: { lat: s.latitude, lng: s.longitude }, address: null, status: "given", warning: s.warning };
+        return { key: newKey(), name: s.name, when: whenOf(s), pos: { lat: s.latitude, lng: s.longitude }, address: null, status: "given", warning: s.warning };
       }
       if (known) {
-        return { key: newKey(), name: s.name, time: s.time, pos: { lat: known.latitude, lng: known.longitude }, address: null, status: "saved", warning: s.warning };
+        return { key: newKey(), name: s.name, when: whenOf(s), pos: { lat: known.latitude, lng: known.longitude }, address: null, status: "saved", warning: s.warning };
       }
-      return { key: newKey(), name: s.name, time: s.time, pos: null, address: null, status: canSearch ? "pending" : "notfound", warning: s.warning };
+      return { key: newKey(), name: s.name, when: whenOf(s), pos: null, address: null, status: canSearch ? "pending" : "notfound", warning: s.warning };
     });
     setRows(next);
     setSkipped(parsed.skipped);
@@ -188,7 +205,7 @@ export function RouteSheetImport({ route }: { route: Route }) {
   }
   function addRow() {
     const key = newKey();
-    setRows((rs) => [...rs, { key, name: "", time: "", pos: null, address: null, status: "notfound" }]);
+    setRows((rs) => [...rs, { key, name: "", when: "", pos: null, address: null, status: "notfound" }]);
     setSelected(key);
   }
 
@@ -214,11 +231,13 @@ export function RouteSheetImport({ route }: { route: Route }) {
   const notInSheet = existing.filter((s) => !sheetNames.has(norm(s.stop_name)));
   const updatesCount = rows.filter((r) => existingByName[norm(r.name)]).length;
   const longName = rows.find((r) => r.name.trim().length > 100);
+  const badWhen = rows.find((r) => readWhen(r.when).bad);
   const blockReason = !rows.length ? "Add at least one stop."
-    : rows.length > 200 ? "A route sheet can have at most 200 stops."
+    : rows.length > 200 ? "A stop list can have at most 200 stops."
     : longName ? `“${longName.name.slice(0, 30)}…” is too long (100 letters max).`
     : missingName ? `${missingName} stop${missingName > 1 ? "s have" : " has"} no name.`
       : dupNames.size ? `The same name is used twice: ${[...dupNames].join(", ")}. Make each name different.`
+        : badWhen ? `Fix the minutes / time of “${badWhen.name || "(no name)"}”: use minutes (25) or a time (06:45).`
         : missingPos ? `${missingPos} stop${missingPos > 1 ? "s" : ""} still need${missingPos > 1 ? "" : "s"} a place on the map. Select the row, then click the map.`
           : progress ? "Wait for the search to finish." : null;
 
@@ -232,11 +251,21 @@ export function RouteSheetImport({ route }: { route: Route }) {
   async function save() {
     if (blockReason) return;
     setSaving(true); setError(null);
-    const stops: RouteSheetStop[] = rows.map((r) => ({
-      stop_name: r.name.trim(), latitude: Number(r.pos!.lat.toFixed(6)), longitude: Number(r.pos!.lng.toFixed(6)), estimated_time: r.time || null,
-    }));
+    const stops: RouteSheetStop[] = rows.map((r) => {
+      const t = readWhen(r.when);
+      return {
+        stop_name: r.name.trim(), latitude: Number(r.pos!.lat.toFixed(6)), longitude: Number(r.pos!.lng.toFixed(6)),
+        ...(t.minutes != null ? { minutes_from_start: t.minutes } : t.time ? { estimated_time: t.time } : {}),
+      };
+    });
     try {
       const res = await opsApi.importStops(route.id, stops, removeMissing);
+      // Make sure every stop given in minutes ends up with exactly those minutes (set them one by one if needed).
+      const saved = res.route?.stops ?? (await routeApi.get(route.id)).route.stops ?? [];
+      const byName = new Map(saved.map((x) => [norm(x.stop_name), x] as const));
+      const fixes = stops.filter((x) => x.minutes_from_start != null).map((x) => ({ stop: byName.get(norm(x.stop_name)), minutes: x.minutes_from_start! }))
+        .filter((f) => f.stop && f.stop.minutes_from_start !== f.minutes);
+      for (const f of fixes) await stopApi.update(f.stop!.id, { minutes_from_start: f.minutes });
       const parts = [`${stops.length} stop${stops.length === 1 ? "" : "s"} saved (${res.created} new, ${res.updated} updated)`];
       if (res.removed) parts.push(`${res.removed} removed`);
       if (res.keptOld) parts.push(`${res.keptOld} old stop${res.keptOld === 1 ? "" : "s"} kept`);
@@ -248,7 +277,7 @@ export function RouteSheetImport({ route }: { route: Route }) {
         road = roadRoute.ok ? "road line rebuilt" : roadRoute.message;
       } catch (err) {
         ok = false;
-        road = `Road line not rebuilt: ${errorMessage(err)} Use “Regenerate road route” on the route page.`;
+        road = `Road line not rebuilt: ${errorMessage(err)} Use “Road line” on the route page.`;
       }
       setResult({ summary: parts.join(" · "), road, ok });
       setStep("done");
@@ -276,14 +305,14 @@ export function RouteSheetImport({ route }: { route: Route }) {
     return (
       <Card className="p-6 text-center">
         <CheckCircle2 className="mx-auto mb-2 h-8 w-8 text-emerald-600" />
-        <h2 className="text-base font-semibold">Route sheet saved</h2>
+        <h2 className="text-base font-semibold">Stops saved</h2>
         <p className="mt-1 text-[13px]">{result.summary}{result.ok ? ` · ${result.road}` : ""}</p>
         {!result.ok && <p className="mt-2 text-[13px] text-amber-700 dark:text-amber-300">{result.road}</p>}
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           <Link href={`/routes/${route.id}`} className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-primary-hover">
             <ArrowLeft className="h-4 w-4" /> Back to {route.route_name}
           </Link>
-          <Button variant="secondary" onClick={() => { setStep("paste"); setResult(null); setRows([]); }}>Import another sheet</Button>
+          <Button variant="secondary" onClick={() => { setStep("paste"); setResult(null); setRows([]); }}>Import again</Button>
         </div>
       </Card>
     );
@@ -294,7 +323,7 @@ export function RouteSheetImport({ route }: { route: Route }) {
       <Card className="p-4 sm:p-5">
         <div className="space-y-4">
           {error && <ErrorBox message={error} />}
-          <Field label="Route sheet" hint="One stop per line, in travel order from the home area to the college. The time is the morning reach time (optional). Spreadsheet paste with a header (stop_name, time, latitude, longitude) also works.">
+          <Field label="Stop list" hint="One stop per line in UP order (start first). After each name put the minutes from the start (“Puzhal, 8”) or the clock time of one run (“Puzhal, 05:38”). A spreadsheet paste with a header (stop_name, minutes or time, latitude, longitude) also works.">
             <textarea className={textareaCls} rows={12} value={text} onChange={(e: { target: { value: string } }) => setText(e.target.value)}
               placeholder={EXAMPLE} spellCheck={false} />
           </Field>
@@ -302,7 +331,7 @@ export function RouteSheetImport({ route }: { route: Route }) {
             <Input value={area} onChange={(e: { target: { value: string } }) => setArea(e.target.value)} placeholder="Chennai, Tamil Nadu" />
           </Field>
           {existing.length > 0 && (
-            <p className="text-muted text-xs">This route has {existing.length} stop{existing.length === 1 ? "" : "s"}. Names that match keep their place and their students; you can still move them.</p>
+            <p className="text-muted text-xs">This route has {existing.length} stop{existing.length === 1 ? "" : "s"}. Names that match keep their place; you can still move them.</p>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {!text.trim() && <Button variant="ghost" onClick={() => setText(EXAMPLE)}>Paste an example</Button>}
@@ -378,7 +407,7 @@ export function RouteSheetImport({ route }: { route: Route }) {
                 <tr className="text-muted border-b border-[var(--border)] text-[11px] uppercase tracking-wider">
                   <th className="px-3 py-2 font-semibold">#</th>
                   <th className="px-2 py-2 font-semibold">Stop name</th>
-                  <th className="px-2 py-2 font-semibold">Morning time</th>
+                  <th className="px-2 py-2 font-semibold">Minutes / time</th>
                   <th className="px-2 py-2 font-semibold">Status</th>
                   <th className="px-2 py-2" />
                 </tr>
@@ -402,8 +431,9 @@ export function RouteSheetImport({ route }: { route: Route }) {
                         </div>
                       </td>
                       <td className="px-2 py-1.5">
-                        <Input type="time" value={r.time} onChange={(e: { target: { value: string } }) => patch(r.key, { time: e.target.value, warning: undefined })} className="w-[118px] py-1.5" />
-                        <div className={cn("mt-1 text-[11px]", r.warning ? "text-amber-600 dark:text-amber-400" : "text-muted")}>{r.warning ?? (r.time ? timeOfDay(r.time) : "No time")}</div>
+                        <Input value={r.when} onChange={(e: { target: { value: string } }) => patch(r.key, { when: e.target.value, warning: undefined })}
+                          className={cn("w-[104px] py-1.5", r.when.trim() && readWhen(r.when).bad && "border-amber-400")} placeholder="25 or 06:45" />
+                        <div className={cn("mt-1 text-[11px]", r.warning || readWhen(r.when).bad ? "text-amber-600 dark:text-amber-400" : "text-muted")}>{r.warning ?? whenText(r.when)}</div>
                       </td>
                       <td className="px-2 py-2">
                         <Badge tone={chip.tone}>{chip.spin && <Loader2 className="h-3 w-3 animate-spin" />}{chip.text}</Badge>
@@ -450,7 +480,7 @@ export function RouteSheetImport({ route }: { route: Route }) {
               </span>
               {removeMissing && notInSheet.length > 0 && (
                 <span className="mt-1 flex items-center gap-1.5 text-xs font-medium text-red-600 dark:text-red-400">
-                  <AlertTriangle className="h-3.5 w-3.5" /> Students assigned to removed stops lose their stop.
+                  <AlertTriangle className="h-3.5 w-3.5" /> Passenger stop alerts on removed stops will stop working.
                 </span>
               )}
             </span>

@@ -1,9 +1,9 @@
 "use client";
-// Shared bits for the transport-team pages (Today, Trip logs, alerts): labels, icons and colours per
+// Shared bits for the depot pages (Today, Trip logs, alerts): labels, icons and colours per
 // event type, time helpers, a small switch and the "admins only" card.
 import Link from "next/link";
 import {
-  AlarmClock, CalendarX, Hourglass, Lock, LocateOff, MapPinOff, Shuffle, SquareParking,
+  AlarmClock, CalendarX, Hourglass, Lock, LocateOff, MapPinOff, Shuffle, SquareParking, Siren, Activity,
 } from "lucide-react";
 import type { OpsEvent } from "@/types";
 import { km, timeOfDay } from "@/lib/format";
@@ -25,11 +25,13 @@ export function opsMeta(type: string) {
   return OPS_META[type] ?? { label: type.replace(/_/g, " ").toLowerCase().replace(/^\w/, (c) => c.toUpperCase()), icon: MapPinOff, tone: "slate" as Tone };
 }
 
-/** Alert types (Alert.type) raised by the transport rules. */
+/** Alert types (Alert.type) raised by the depot rules. */
 export const ALERT_META: Record<string, { label: string; icon: IconType; tone: Tone }> = {
+  PASSENGER_SOS: { label: "Passenger SOS", icon: Siren, tone: "red" },
+  HARSH_DRIVING: { label: "Harsh driving", icon: Activity, tone: "amber" },
   ROUTE_DEVIATION: { label: "Off route", icon: MapPinOff, tone: "violet" },
   LATE: { label: "Running late", icon: AlarmClock, tone: "amber" },
-  LONG_STOP: { label: "Stopped 10+ min", icon: Hourglass, tone: "amber" },
+  LONG_STOP: { label: "Long stop", icon: Hourglass, tone: "amber" },
   LOCATION_OFF: { label: "Location turned off", icon: LocateOff, tone: "red" },
   NOT_STARTED: { label: "Trip not started", icon: CalendarX, tone: "red" },
   NOT_PARKED: { label: "Not parked", icon: SquareParking, tone: "amber" },
@@ -50,7 +52,7 @@ export const TONE_TEXT: Record<Tone, string> = {
   slate: "text-muted", blue: "text-blue-600 dark:text-blue-400", violet: "text-violet-600 dark:text-violet-400", sky: "text-sky-600 dark:text-sky-400",
 };
 
-/** A time that may be "HH:MM[:SS]" (route sheet) or an ISO timestamp -> "7:21 AM". */
+/** A time that may be "HH:MM[:SS]" (timetable) or an ISO timestamp -> "7:21 AM". */
 export function anyTime(t: string | null | undefined): string {
   if (!t) return "-";
   if (/^\d{1,2}:\d{2}(:\d{2})?$/.test(t)) return timeOfDay(t);
@@ -107,7 +109,7 @@ const num = (v: unknown): number | null => (typeof v === "number" && Number.isFi
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v : null);
 
 const LOCATION_REASON: Record<string, string> = {
-  GPS_OFF: "Driver turned off GPS", APP_STOPPED: "Driver app stopped", NO_UPDATES: "No location updates",
+  GPS_OFF: "Crew turned off GPS", APP_STOPPED: "Crew app stopped", NO_UPDATES: "No location updates",
 };
 
 /** Key facts of a log entry in plain words, e.g. "up to 2.4 km off route · 5.1 km driven". */
@@ -131,7 +133,7 @@ export function eventFacts(e: Pick<OpsEvent, "type" | "details">): string[] {
     case "LATE": {
       const m = num(d.maxLateMinutes);
       if (m != null) out.push(`${signedMin(m)}${str(d.stopName) ? ` at ${str(d.stopName)}` : ""}`);
-      if (str(d.scheduledAt)) out.push(`route sheet ${anyTime(str(d.scheduledAt))}`);
+      if (str(d.scheduledAt)) out.push(`timetable ${anyTime(str(d.scheduledAt))}`);
       if (str(d.expectedAt)) out.push(`expected ${anyTime(str(d.expectedAt))}`);
       break;
     }
@@ -176,12 +178,12 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
   );
 }
 
-/** Shown to the transport team instead of an admin-only page. */
+/** Shown to depot staff instead of an admin-only page. */
 export function AdminOnlyCard() {
   return (
     <Card className="mx-auto mt-6 max-w-lg">
       <EmptyState icon={Lock} title="Only admins can open this page"
-        text="Your account is for the transport team: you can follow buses, see alerts, trip logs and reports, but not change buses, routes or people."
+        text="Depot staff can follow buses and see alerts, trip logs and reports, but cannot change buses, routes or people."
         action={<Link href="/today" className="inline-flex items-center rounded-lg bg-primary px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-primary-hover">Go to Today</Link>} />
     </Card>
   );

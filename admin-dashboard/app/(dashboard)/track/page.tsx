@@ -1,27 +1,28 @@
 "use client";
-// Track Bus: search a bus by number, see it live (fleet-tracking style), and see the whole day:
-// where each trip started, the route it must follow, ETA, morning run and evening return times,
-// and stop-by-stop arrivals (scheduled vs actual). Data comes from GET /api/buses/:id/track.
+// Track bus: search a bus by number, see it live (crowd, location source, crew on duty, ETA) and the whole day:
+// where each trip started, the route it must follow and stop-by-stop arrivals (scheduled vs actual).
+// Data comes from GET /api/buses/:id/track plus the live socket feed.
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowRight, CalendarDays, Clock3, Crosshair, Flag, Gauge, MapPin, Navigation, PlayCircle, Radio,
-  Route as RouteIcon, Search, SquareParking, Timer, UserRound, X,
+  Route as RouteIcon, Search, SquareParking, Timer, UserRound, Users, X,
 } from "lucide-react";
 import { useLiveBuses, type LiveBus } from "@/hooks/useLiveBuses";
 import { busApi } from "@/services/busmate";
 import { errorMessage } from "@/lib/api";
-import { clock, duration, etaMinutes, km, timeAgo, timeOfDay, tripEnds } from "@/lib/format";
+import { clock, directionLabel, duration, etaMinutes, km, routeLabel, timeAgo, tripEnds } from "@/lib/format";
 import type { TrackData, TrackTrip } from "@/types";
 import {
   BusMarker, FitBounds, LastSeenMarker, MapView, PanTo, ParkingMarker, Polyline, StartMarker, StopMarker, routeLine, stopsForDirection, type LatLng,
 } from "@/components/MapView";
 import { goingToParking, movementLabel } from "@/components/LiveFleet";
-import { BusFlags, lastSeenText, parkingInfo } from "@/components/BusBadges";
+import { BusFlags, CrowdChip, SourceBadge, StaleBadge, busTypeLabel, lastSeenText, parkingInfo, staleMinutes } from "@/components/BusBadges";
+import { CrewList, useBusLiveInfo } from "@/components/BusLiveInfo";
 import { DriverMessageCard, useDriverMessage } from "@/components/DriverMessageCard";
 import { Badge, Button, Card, DemoBadge, EmptyState, ErrorBox, Input, LiveDot, PageHeader, RouteDash, Skeleton, cn, type Tone } from "@/components/ui";
 
-const DIR_TONE: Record<string, Tone> = { TO_COLLEGE: "blue", FROM_COLLEGE: "violet" };
+const DIR_TONE: Record<string, Tone> = { UP: "blue", DOWN: "violet" };
 
 function localToday(): string {
   const d = new Date();
@@ -34,13 +35,13 @@ function delayBadge(min: number | null) {
   return min > 0 ? <Badge tone={min > 10 ? "red" : "amber"}>{min} min late</Badge> : <Badge tone="blue">{-min} min early</Badge>;
 }
 
-/** Place names set by the admin on the route: morning home -> college, evening college -> home. */
+/** Place names of the route in the trip direction: UP start -> destination, DOWN back. */
 function routeEnds(trip: { direction: string }, data: TrackData | null): [string, string] {
   const { from, to } = tripEnds(trip.direction, data?.route?.start_location, data?.route?.destination);
   return [from, to];
 }
 
-const shiftName = (direction: string) => (direction === "FROM_COLLEGE" ? "Evening" : "Morning");
+const shiftName = (direction: string) => directionLabel(direction);
 
 export default function TrackBusPage() {
   const { buses, connection } = useLiveBuses();
@@ -100,7 +101,7 @@ export default function TrackBusPage() {
     const q = query.trim().toLowerCase();
     const list = [...buses].sort((a, b) => Number(!!b.active_trip_id) - Number(!!a.active_trip_id) || a.bus_number.localeCompare(b.bus_number));
     if (!q) return list;
-    return list.filter((b) => `${b.bus_number} ${b.registration_number ?? ""} ${b.driver_name ?? ""} ${b.route_name ?? ""}`.toLowerCase().includes(q));
+    return list.filter((b) => `${b.bus_number} ${b.registration_number ?? ""} ${b.route_number ?? ""} ${b.route_name ?? ""} ${b.depot ?? ""}`.toLowerCase().includes(q));
   }, [buses, query]);
 
   function pick(id: number) {
@@ -116,11 +117,11 @@ export default function TrackBusPage() {
   }
 
   const activeTrip = data?.activeTrip ?? null;
-  const direction = live?.live?.direction ?? live?.active_trip_direction ?? activeTrip?.direction ?? "TO_COLLEGE";
-  const stops = useMemo(() => stopsForDirection(data?.route?.stops, live?.active_trip_id ? direction : "TO_COLLEGE"), [data?.route, direction, live?.active_trip_id]);
+  const direction = live?.live?.direction ?? live?.active_trip_direction ?? activeTrip?.direction ?? "UP";
+  const stops = useMemo(() => stopsForDirection(data?.route?.stops, live?.active_trip_id ? direction : "UP"), [data?.route, direction, live?.active_trip_id]);
   const line = useMemo(() => {
     const l = routeLine(data?.route?.path, data?.route?.stops);
-    return live?.active_trip_id && direction === "FROM_COLLEGE" ? [...l].reverse() : l;
+    return live?.active_trip_id && direction === "DOWN" ? [...l].reverse() : l;
   }, [data?.route, direction, live?.active_trip_id]);
   const busPos: LatLng | null = live?.latitude != null && live.longitude != null && live.active_trip_id
     ? { lat: live.latitude, lng: live.longitude } : null;
@@ -145,8 +146,8 @@ export default function TrackBusPage() {
   return (
     <>
       <PageHeader
-        title="Track Bus"
-        subtitle="Pick one bus to follow it live: where the trip started, the route it must follow, arrival estimates and the whole day's trips."
+        title="Track bus"
+        subtitle="Follow one bus live: crowd, crew on duty, arrival estimates and the day's trips."
         actions={<Badge tone={connection === "online" ? "green" : connection === "connecting" ? "amber" : "red"} dot pulse={connection === "online"}>{connection === "online" ? "Live" : connection === "connecting" ? "Connecting" : "Offline"}</Badge>}
       />
 
@@ -155,7 +156,7 @@ export default function TrackBusPage() {
         <form className="flex items-center gap-2" onSubmit={(e) => { e.preventDefault(); onSearchSubmit(); }}>
           <div className="relative flex-1">
             <Search className="text-muted pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" />
-            <Input className="h-10 pl-9" placeholder="Search bus number, driver or route, e.g. BUS 01" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
+            <Input className="h-10 pl-9" placeholder="Bus number or route, e.g. TN 01 N 1057 or 57" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
             {query && <button type="button" onClick={() => setQuery("")} className="text-muted absolute right-3 top-1/2 -translate-y-1/2 rounded p-0.5 hover:bg-[var(--surface-3)]" aria-label="Clear"><X className="h-3.5 w-3.5" /></button>}
           </div>
           <Button type="submit" className="h-10 px-5"><Crosshair className="h-4 w-4" /> Track</Button>
@@ -209,7 +210,7 @@ export default function TrackBusPage() {
               </MapView>
               {data && (
                 <div className="absolute left-3 top-3 flex flex-wrap gap-2">
-                  <span className="surface rounded-lg px-2.5 py-1 text-xs font-semibold shadow-[var(--shadow-md)]">{data.bus.bus_number} · {data.route?.route_name ?? "No route"}</span>
+                  <span className="surface rounded-lg px-2.5 py-1 text-xs font-semibold shadow-[var(--shadow-md)]">{data.bus.bus_number} · {data.route ? routeLabel(data.route.route_number, data.route.route_name) : "No route"}</span>
                   {live?.active_trip_id ? <Badge tone={DIR_TONE[direction]}>{shiftName(direction)} · {routeEnds({ direction }, data).join(" → ")}</Badge> : <Badge>Not running</Badge>}
                   {live?.active_trip_is_simulation && <DemoBadge />}
                   {live && <BusFlags className="flex flex-wrap gap-1.5" lateMinutes={live.lateMinutes} lateStopName={live.lateStopName} offRoute={live.offRoute}
@@ -238,17 +239,17 @@ export default function TrackBusPage() {
               </div>
 
               <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
-                <SummaryTile i={0} label="Morning start" value={clock(data.summary.morningStart)} icon={PlayCircle} />
-                <SummaryTile i={1} label="Reached college" value={clock(data.summary.morningEnd)} icon={Flag} />
-                <SummaryTile i={2} label="Return start" value={clock(data.summary.returnStart)} icon={PlayCircle} />
-                <SummaryTile i={3} label="Return end" value={clock(data.summary.returnEnd)} icon={Flag} />
+                <SummaryTile i={0} label="First UP start" value={clock(data.summary.morningStart)} icon={PlayCircle} />
+                <SummaryTile i={1} label="First UP end" value={clock(data.summary.morningEnd)} icon={Flag} />
+                <SummaryTile i={2} label="First DOWN start" value={clock(data.summary.returnStart)} icon={PlayCircle} />
+                <SummaryTile i={3} label="First DOWN end" value={clock(data.summary.returnEnd)} icon={Flag} />
                 <SummaryTile i={4} label="Distance today" value={km(data.summary.distanceMeters)} icon={RouteIcon} />
               </div>
 
               <Card className="mt-4">
                 <div className="border-app border-b px-4 py-3 text-[15px] font-semibold">Trips <span className="text-muted text-xs font-medium">({data.trips.length})</span></div>
                 {!data.trips.length ? (
-                  <EmptyState title="No trips on this day" text={data.days.length ? "Pick another date. Days with trips are listed below." : "Trips appear here once the driver presses START TRIP."} />
+                  <EmptyState title="No trips on this day" text={data.days.length ? "Pick another date. Days with trips are listed below." : "Trips appear here once the crew starts duty."} />
                 ) : (
                   <ol className="divide-y divide-[var(--border)]">
                     {data.trips.map((t, i) => (
@@ -304,6 +305,8 @@ function LivePanel({ data, live, direction, startAddress, hasStart }: { data: Tr
   const m = live ? movementLabel(live) : null;
   const speed = live?.speed ?? data.live?.speed ?? null;
   const driverMsg = useDriverMessage(live);
+  const extra = useBusLiveInfo(live);
+  const stale = live?.active_trip_id ? staleMinutes(live.location_time) : null;
 
   if (!live?.active_trip_id) {
     const last = data.trips[data.trips.length - 1];
@@ -319,16 +322,15 @@ function LivePanel({ data, live, direction, startAddress, hasStart }: { data: Tr
           )}
         </div>
         <div className="mt-4">
-          <Row icon={UserRound} label="Driver">{data.bus.driver_name ?? "-"}</Row>
-          <Row icon={RouteIcon} label="Route">{data.route?.route_name ?? "-"}</Row>
-          <Row icon={PlayCircle} label="Morning run">{timeOfDay(data.route?.morning_time)} · {routeEnds({ direction: "TO_COLLEGE" }, data).join(" → ")}</Row>
-          <Row icon={PlayCircle} label="Evening run">{timeOfDay(data.route?.evening_time)} · {routeEnds({ direction: "FROM_COLLEGE" }, data).join(" → ")}</Row>
+          <Row icon={RouteIcon} label="Default route">{data.route ? routeLabel(data.route.route_number, data.route.route_name) : "-"}</Row>
+          <Row icon={Navigation} label="UP">{routeEnds({ direction: "UP" }, data).join(" → ")}</Row>
+          <Row icon={Users} label="Type · seats">{busTypeLabel(data.bus.bus_type)} · {data.bus.seats ?? "-"} seats</Row>
           <Row icon={MapPin} label="Last seen">{data.live?.label ?? (data.live ? `${data.live.latitude.toFixed(4)}, ${data.live.longitude.toFixed(4)}` : "-")}</Row>
           <Row icon={Radio} label="Last update">{live?.location_time ? `${lastSeenText(live.location_time).replace(/^Last seen /, "")} (${timeAgo(live.location_time)})` : timeAgo(data.live?.timestamp)}</Row>
-          <Row icon={SquareParking} label="Parking">{(live ?? data.bus).parking_latitude != null ? ((live ?? data.bus).parking_name || "Parking area") : "Not set"}</Row>
+          <Row icon={SquareParking} label="Depot parking">{(live ?? data.bus).parking_latitude != null ? ((live ?? data.bus).parking_name || "Parking area") : "Not set"}</Row>
           {last && <Row icon={Flag} label="Last trip">{shiftName(last.direction)} · {clock(last.startTime)}–{clock(last.endTime)}</Row>}
         </div>
-        <p className="text-muted mt-auto text-xs">This panel goes live as soon as the driver presses START TRIP.</p>
+        <p className="text-muted mt-auto text-xs">This panel goes live as soon as the crew starts duty.</p>
       </div>
     );
   }
@@ -342,6 +344,11 @@ function LivePanel({ data, live, direction, startAddress, hasStart }: { data: Tr
           {m && <Badge tone={m.tone}>{m.text}</Badge>}
         </div>
         <BusFlags className="relative mt-1.5 flex flex-wrap gap-1.5" lateMinutes={live.lateMinutes} lateStopName={live.lateStopName} offRoute={live.offRoute} />
+        <div className="relative mt-1.5 flex flex-wrap gap-1.5">
+          <CrowdChip level={extra.crowd?.level} onboard={extra.crowd?.onboard} seats={extra.seats} />
+          <SourceBadge source={live.source} />
+          <StaleBadge minutes={stale} estimated={extra.estimated} />
+        </div>
         <div className="relative mt-1 text-xl font-bold tracking-tight">{data.bus.bus_number}</div>
         <div className="relative mt-1.5 flex items-center gap-2 text-[13px] font-medium">
           <span className="truncate">{from}</span><ArrowRight className="h-4 w-4 shrink-0 text-amber-brand" /><span className="truncate">{to}</span>
@@ -367,8 +374,13 @@ function LivePanel({ data, live, direction, startAddress, hasStart }: { data: Tr
         )}
         <Row icon={PlayCircle} label="Started at">{clock(trip?.startTime)}</Row>
         <Row icon={Crosshair} label="Started from">{startAddress ?? trip?.start?.label ?? (trip?.start ? `${trip.start.latitude.toFixed(4)}, ${trip.start.longitude.toFixed(4)}` : hasStart ? "On the map (green pin)" : "Waiting for first GPS fix")}</Row>
-        <Row icon={UserRound} label="Driver">{trip?.driverName ?? data.bus.driver_name ?? "-"}</Row>
-        <Row icon={Navigation} label="Run">{shiftName(direction)} · {from} → {to}</Row>
+        <div className="flex items-start gap-2.5 py-1.5 text-[13px]">
+          <UserRound className="text-subtle mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span className="text-muted w-28 shrink-0">Crew on duty</span>
+          <span className="min-w-0 flex-1 text-right font-medium"><CrewList crew={extra.crew} fallback={trip?.driverName ?? data.bus.driver_name} /></span>
+        </div>
+        <Row icon={RouteIcon} label="Route">{data.route ? routeLabel(data.route.route_number, data.route.route_name) : "-"}</Row>
+        <Row icon={Navigation} label="Direction">{shiftName(direction)} · {from} → {to}</Row>
         <Row icon={Gauge} label="GPS accuracy">{live.accuracy != null ? `±${Math.round(live.accuracy)} m` : "-"}</Row>
         <Row icon={Radio} label="Last update">{timeAgo(live.location_time)}</Row>
 
@@ -408,7 +420,7 @@ function TripRow({ trip, index, data, open, onToggle }: { trip: TrackTrip; index
             {trip.status === "ACTIVE" && <Badge tone="green" dot pulse>Live</Badge>}
             {trip.isSimulation && <DemoBadge />}
           </div>
-          <div className="text-muted mt-0.5 text-xs">{trip.driverName ?? "Unknown driver"} · {trip.stopsReached}/{trip.stopsTotal} stops · {km(trip.distanceMeters)}</div>
+          <div className="text-muted mt-0.5 text-xs">{trip.driverName ?? "Crew unknown"} · {trip.stopsReached}/{trip.stopsTotal} stops · {km(trip.distanceMeters)}</div>
         </div>
         <div className="text-right text-[13px]">
           <div className="num font-semibold">{clock(trip.startTime)} – {trip.endTime ? clock(trip.endTime) : "now"}</div>

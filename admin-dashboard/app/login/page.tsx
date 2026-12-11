@@ -13,9 +13,9 @@ const ROUTE = "M-20 470 C 90 470, 120 330, 230 320 S 380 380, 430 260 S 520 90, 
 const STOPS: [number, number][] = [[230, 320], [430, 260], [560, 105]];
 
 const FEATURES = [
-  { icon: Navigation, title: "Live bus map", text: "See every college bus move in real time." },
-  { icon: Clock3, title: "Arrival estimates", text: "Next stop and college ETA for each bus." },
-  { icon: BellRing, title: "Instant alerts", text: "Overspeed, offline buses and off-route." },
+  { icon: Navigation, title: "Live bus map", text: "Every bus on the road, with crowd and crew." },
+  { icon: Clock3, title: "Timetable vs actual", text: "Late, not started and running departures." },
+  { icon: BellRing, title: "Instant alerts", text: "SOS, breakdown, overspeed and off route." },
 ];
 
 export default function LoginPage() {
@@ -75,7 +75,7 @@ export default function LoginPage() {
             Know your bus.<br /><span className="text-amber-brand">Know your time.</span>
           </h1>
           <p className="anim-fade-up mt-3 text-sm text-slate-400" style={stagger(2, 80)}>
-            Live tracking, arrival estimates and fleet management for your college buses, in one place.
+            Live tracking, timetables and alerts for the depot, in one place.
           </p>
           <ul className="mt-6 space-y-3">
             {FEATURES.map(({ icon: Icon, title, text }, i) => (
@@ -107,14 +107,14 @@ export default function LoginPage() {
                 <ShieldCheck className="h-3.5 w-3.5" /> Admin portal
               </span>
               <h2 className="text-[22px] font-bold tracking-tight">Sign in to BusMate</h2>
-              <p className="text-muted mt-1 text-[13px]">Monitor buses, routes and trips for your college.</p>
+              <p className="text-muted mt-1 text-[13px]">Depot portal for buses, routes and crew.</p>
             </div>
             <div className="space-y-4">
               {error && <ErrorBox message={error} />}
-              <Field label="Email or username">
+              <Field label="Email">
                 <div className="relative">
                   <Mail className="text-muted pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" />
-                  <Input className="h-10 pl-9" type="text" autoComplete="username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} required placeholder="admin@college.edu" />
+                  <Input className="h-10 pl-9" type="text" autoComplete="username" value={identifier} onChange={(e) => setIdentifier(e.target.value)} required placeholder="you@example.com" />
                 </div>
               </Field>
               <Field label="Password">
@@ -125,7 +125,7 @@ export default function LoginPage() {
               </Field>
               <Button type="submit" loading={busy} className="h-10 w-full">Sign in</Button>
               <button type="button" onClick={() => setForgotOpen(true)} className="block w-full text-center text-[13px] font-semibold text-primary-text hover:underline">Forgot password?</button>
-              <p className="text-muted text-center text-xs">Only college admins and the transport team can sign in here. Drivers and students use the BusMate mobile apps.</p>
+              <p className="text-muted text-center text-xs">For admins and depot staff. Crew and passengers use the BusMate mobile apps.</p>
             </div>
           </form>
         </div>

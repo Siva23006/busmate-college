@@ -15,9 +15,10 @@ export default function AnalyticsPage() {
     const bus = new Map<string, { trips: number; km: number; minutes: number }>();
     for (const t of list) {
       byDay.set(t.trip_date, (byDay.get(t.trip_date) ?? 0) + 1);
-      const b = bus.get(t.bus_number) ?? { trips: 0, km: 0, minutes: 0 };
+      const key = t.bus_number ?? "No bus";
+      const b = bus.get(key) ?? { trips: 0, km: 0, minutes: 0 };
       b.trips += 1; b.km += (t.distance_meters ?? 0) / 1000; b.minutes += (t.duration_seconds ?? 0) / 60;
-      bus.set(t.bus_number, b);
+      bus.set(key, b);
     }
     const days = [...byDay.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-14);
     const totalKm = list.reduce((s, t) => s + (t.distance_meters ?? 0), 0) / 1000;
@@ -40,7 +41,7 @@ export default function AnalyticsPage() {
       {trips.loading ? (
         <div className="space-y-4"><div className="grid gap-3 sm:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-24" />)}</div><Skeleton className="h-64" /></div>
       ) : !trips.data?.length ? (
-        <Card><EmptyState icon={BarChart3} title="No completed trips yet" text="Charts appear here after drivers finish real trips in the Driver app." /></Card>
+        <Card><EmptyState icon={BarChart3} title="No completed trips yet" text="Charts appear here after the crew finishes real trips." /></Card>
       ) : (
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">

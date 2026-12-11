@@ -4,7 +4,9 @@ const firebase = require('./firebase');
 const realtime = require('./realtime');
 
 let messaging = null; // firebase-admin messaging, if configured
-const ARRIVAL_TYPES = new Set(['APPROACHING', 'NEAR_1KM', 'REACHED_STOP']);
+const ARRIVAL_TYPES = new Set(['APPROACHING', 'NEAR_1KM', 'REACHED_STOP', 'STOP_ALERT']);
+// These ring as a full-screen alarm on passengers' phones that support it (and who want it).
+const ALARM_TYPES = new Set(['APPROACHING', 'STOP_ALERT']);
 
 function initFirebase() {
   const admin = firebase.init();
@@ -79,8 +81,8 @@ async function notify(recipients, { title, message, type, data }) {
   }
   const withPush = recipients.filter((r) => r.notifications_enabled && r.fcm_token);
   const payload = { type, ...(data || {}) };
-  if (type === 'APPROACHING') {
-    // "Bus arriving in ~N min": full-screen alarm for students whose app supports it and who want it.
+  if (ALARM_TYPES.has(type)) {
+    // "Bus arriving in ~N min" / "Your stop is coming": full-screen alarm where the app supports it.
     const alarm = withPush.filter((r) => r.alarm_capable && r.alarm_style !== false);
     const normal = withPush.filter((r) => !(r.alarm_capable && r.alarm_style !== false));
     await sendPush(alarm.map((r) => r.fcm_token), title, message, payload, { alarm: true });

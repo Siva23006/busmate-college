@@ -1,12 +1,15 @@
 const db = require('../config/db');
 
+// A bus on a trip shows that trip's route and crew; otherwise its default route.
 const BUS_SELECT = `
   SELECT b.*,
          u.name           AS driver_name,
          d.employee_id    AS driver_employee_id,
          d.phone          AS driver_phone,
          r.route_name,
+         r.route_number,
          t.id             AS active_trip_id,
+         t.route_id       AS active_trip_route_id,
          t.start_time     AS active_trip_start,
          t.is_simulation  AS active_trip_is_simulation,
          t.direction      AS active_trip_direction,
@@ -14,16 +17,16 @@ const BUS_SELECT = `
          t.start_longitude AS trip_start_longitude,
          r.start_location AS route_start,
          r.destination    AS route_destination,
-         r.morning_time   AS route_morning_time,
-         r.evening_time   AS route_evening_time,
          ll.latitude, ll.longitude, ll.accuracy, ll.speed, ll.heading,
          ll.timestamp     AS location_time,
+         ll.received_at   AS location_received_at,
+         ll.source        AS location_source,
          ll.is_simulation AS location_is_simulation
     FROM buses b
-    LEFT JOIN drivers d        ON d.id = b.driver_id
-    LEFT JOIN users u          ON u.id = d.user_id
-    LEFT JOIN routes r         ON r.id = b.route_id
     LEFT JOIN trips t          ON t.bus_id = b.id AND t.status = 'ACTIVE'
+    LEFT JOIN drivers d        ON d.id = COALESCE(t.driver_id, b.driver_id)
+    LEFT JOIN users u          ON u.id = d.user_id
+    LEFT JOIN routes r         ON r.id = COALESCE(t.route_id, b.route_id)
     LEFT JOIN live_locations ll ON ll.bus_id = b.id`;
 
 async function list() {
@@ -46,7 +49,8 @@ async function findByRouteId(routeId) {
   return rows;
 }
 
-const FIELDS = ['bus_number', 'registration_number', 'capacity', 'status', 'driver_id', 'route_id'];
+// driver_id: optional regular driver; any crew member can start duty on any bus.
+const FIELDS = ['bus_number', 'registration_number', 'capacity', 'seats', 'bus_type', 'depot', 'status', 'driver_id', 'route_id'];
 
 async function create(data) {
   const cols = FIELDS.filter((f) => data[f] !== undefined);

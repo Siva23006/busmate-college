@@ -1,4 +1,4 @@
-// CRUD for buses, routes, stops, drivers and students (admin; some reads open to all roles).
+// CRUD for buses, routes, stops and crew (admin; some reads open to all roles).
 const bcrypt = require('bcryptjs');
 const fbAuth = require('../services/firebaseAuthService');
 const db = require('../config/db');
@@ -6,7 +6,6 @@ const AppError = require('../utils/AppError');
 const busModel = require('../models/busModel');
 const routeModel = require('../models/routeModel');
 const driverModel = require('../models/driverModel');
-const studentModel = require('../models/studentModel');
 const userModel = require('../models/userModel');
 const geometryCache = require('../services/routeGeometryCache');
 const roadRouteService = require('../services/roadRouteService');
@@ -139,7 +138,7 @@ const drivers = {
   async list(_req, res) { res.json({ drivers: await driverModel.list() }); },
   async get(req, res) {
     const driver = await driverModel.findById(idOf(req));
-    if (!driver) throw AppError.notFound('Driver');
+    if (!driver) throw AppError.notFound('Crew member');
     res.json({ driver });
   },
   async create(req, res) {
@@ -157,7 +156,7 @@ const drivers = {
   },
   async update(req, res) {
     const driver = await driverModel.findById(idOf(req));
-    if (!driver) throw AppError.notFound('Driver');
+    if (!driver) throw AppError.notFound('Crew member');
     const data = req.valid.body;
     const userData = { name: data.name, email: data.email, phone: data.phone };
     if (data.password) userData.password_hash = await bcrypt.hash(data.password, 12);
@@ -172,54 +171,4 @@ const drivers = {
   },
 };
 
-// ---------------- Students ----------------
-async function checkStopOnRoute(routeId, stopId) {
-  if (!stopId) return;
-  const stop = await routeModel.findStop(stopId);
-  if (!stop) throw AppError.notFound('Stop');
-  if (routeId && String(stop.route_id) !== String(routeId)) throw AppError.badRequest('That stop is not on the selected route.');
-}
-
-const students = {
-  async list(req, res) { res.json({ students: await studentModel.list(req.valid.query) }); },
-  async get(req, res) {
-    const student = await studentModel.findById(idOf(req));
-    if (!student) throw AppError.notFound('Student');
-    res.json({ student });
-  },
-  async create(req, res) {
-    const data = req.valid.body;
-    await checkStopOnRoute(data.assigned_route_id, data.assigned_stop_id);
-    const password_hash = await bcrypt.hash(data.password, 12);
-    const id = await db.withTransaction(async (client) => {
-      const user = await userModel.create({ ...data, role: 'STUDENT', password_hash }, client);
-      return studentModel.create(user.id, data, client);
-    });
-    const created = await studentModel.findById(id);
-    await fbAuth.syncAfterAdminSave(created.user_id, data.password);
-    res.status(201).json({ student: created });
-  },
-  async update(req, res) {
-    const student = await studentModel.findById(idOf(req));
-    if (!student) throw AppError.notFound('Student');
-    const data = req.valid.body;
-    await checkStopOnRoute(data.assigned_route_id ?? student.assigned_route_id, data.assigned_stop_id);
-    const userData = { name: data.name, email: data.email, phone: data.phone };
-    if (data.password) userData.password_hash = await bcrypt.hash(data.password, 12);
-    await db.withTransaction(async (client) => {
-      await userModel.update(student.user_id, userData, client);
-      await studentModel.update(student.id, data, client);
-    });
-    await fbAuth.syncAfterAdminSave(student.user_id, data.password);
-    res.json({ student: await studentModel.findById(student.id) });
-  },
-  async remove(req, res) {
-    const student = await studentModel.findById(idOf(req));
-    if (!student) throw AppError.notFound('Student');
-    const { rows } = await db.query('DELETE FROM users WHERE id = $1 RETURNING firebase_uid', [student.user_id]);
-    await fbAuth.removeAccount(rows[0] && rows[0].firebase_uid);
-    res.status(204).end();
-  },
-};
-
-module.exports = { buses, routes, stops, drivers, students };
+module.exports = { buses, routes, stops, drivers };

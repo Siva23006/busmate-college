@@ -100,7 +100,7 @@ export default function ProfilePage() {
                 <Field label="Phone"><Input type="tel" value={form.phone} onChange={set("phone")} autoComplete="tel" placeholder="Optional" /></Field>
                 <div className="sm:col-span-2">
                   <Field label="Email" hint="Used for “Forgot password” reset links. Leave empty to remove it (you then can't reset your password by email).">
-                    <Input type="email" value={form.email} onChange={set("email")} autoComplete="email" placeholder="admin@college.edu" />
+                    <Input type="email" value={form.email} onChange={set("email")} autoComplete="email" placeholder="you@example.com" />
                   </Field>
                 </div>
               </div>

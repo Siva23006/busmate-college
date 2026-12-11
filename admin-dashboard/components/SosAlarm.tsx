@@ -1,6 +1,6 @@
 "use client";
-// Listens for driver SOS (admin:sos) on every dashboard page: shows a red banner at the top
-// and sounds a short alarm. "Acknowledge" resolves the matching SOS alert.
+// Listens for SOS (admin:sos) on every portal page — from the crew or from a passenger (kind 'PASSENGER') —
+// shows a red banner at the top and sounds a short alarm. "Acknowledge" resolves the matching alert.
 import { useEffect, useState } from "react";
 import { io, type Socket } from "socket.io-client";
 import { CheckCircle2, ExternalLink, Phone, Siren, X } from "lucide-react";
@@ -104,17 +104,21 @@ export function SosAlarm() {
   if (!items.length) return null;
   return (
     <div className="no-print fixed inset-x-0 top-0 z-[70] space-y-1 p-2" role="alert" aria-live="assertive">
-      {items.map((s) => (
+      {items.map((s) => {
+        const passenger = s.kind === "PASSENGER";
+        const who = passenger ? `Passenger ${s.passengerName ?? ""}`.trim() : `Crew ${s.driverName ?? ""}`.trim();
+        const phone = (passenger ? s.passengerPhone : s.driverPhone) ?? null;
+        return (
         <div key={keyOf(s)} className="anim-scale-in mx-auto flex max-w-5xl flex-wrap items-center gap-3 rounded-xl bg-red-600 px-4 py-3 text-white shadow-[0_10px_30px_-8px_rgba(220,38,38,0.7)] ring-2 ring-red-300">
           <span className="pulse-dot grid h-10 w-10 shrink-0 place-items-center rounded-full bg-white/15 text-white"><Siren className="h-5 w-5" /></span>
           <div className="min-w-0 flex-1 text-[13px]">
             <div className="text-[15px] font-bold tracking-tight">
-              SOS — {s.busNumber} · Driver {s.driverName}
+              {passenger ? "Passenger SOS" : "Crew SOS"}{s.busNumber ? ` — ${s.busNumber}` : ""} · {who}
             </div>
             <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-red-50">
-              {s.driverPhone && (
-                <a href={`tel:${s.driverPhone.replace(/[^\d+]/g, "")}`} className="inline-flex items-center gap-1 font-semibold underline underline-offset-2">
-                  <Phone className="h-3.5 w-3.5" /> {s.driverPhone}
+              {phone && (
+                <a href={`tel:${phone.replace(/[^\d+]/g, "")}`} className="inline-flex items-center gap-1 font-semibold underline underline-offset-2">
+                  <Phone className="h-3.5 w-3.5" /> {phone}
                 </a>
               )}
               {s.note && <span className="font-medium">“{s.note}”</span>}
@@ -136,7 +140,8 @@ export function SosAlarm() {
             </button>
           </div>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }

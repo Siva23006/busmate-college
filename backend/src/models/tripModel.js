@@ -42,7 +42,7 @@ async function listActive() {
   return rows;
 }
 
-async function createActive({ busId, driverId, routeId, isSimulation, direction = 'TO_COLLEGE' }, client = db) {
+async function createActive({ busId, driverId, routeId, isSimulation, direction = 'UP' }, client = db) {
   const { rows } = await client.query(
     `INSERT INTO trips (bus_id, driver_id, route_id, trip_date, start_time, status, is_simulation, direction)
      VALUES ($1, $2, $3, CURRENT_DATE, now(), 'ACTIVE', $4, $5) RETURNING id`,
@@ -73,7 +73,7 @@ async function path(tripId) {
 }
 
 /** Stop arrivals in the order the bus visited them; stop_order is the number along that direction. */
-async function stopEvents(tripId, direction = 'TO_COLLEGE') {
+async function stopEvents(tripId, direction = 'UP') {
   const { rows } = await db.query(
     `SELECT e.*, s.stop_name, s.stop_order,
             (SELECT max(x.stop_order) FROM stops x WHERE x.route_id = s.route_id) AS last_order
@@ -82,8 +82,8 @@ async function stopEvents(tripId, direction = 'TO_COLLEGE') {
     [tripId],
   );
   const events = rows.map(({ last_order: lastOrder, ...e }) => (
-    direction === 'FROM_COLLEGE' ? { ...e, stop_order: lastOrder - e.stop_order + 1 } : e));
-  return direction === 'FROM_COLLEGE' ? events.reverse() : events;
+    direction === 'DOWN' ? { ...e, stop_order: lastOrder - e.stop_order + 1 } : e));
+  return direction === 'DOWN' ? events.reverse() : events;
 }
 
 /** A driver's most recent trips (newest first), for the driver app's Trips tab. */

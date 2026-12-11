@@ -17,7 +17,7 @@ export default function SettingsPage() {
   const health = useAsync(() => api<{ status: string; database: string }>("/health"));
   return (
     <>
-      <PageHeader title="Settings" subtitle="Check the connection to the BusMate server, set the transport alert rules, see your account and switch between light and dark theme." />
+      <PageHeader title="Settings" subtitle="Server connection, depot alert rules, your account and theme." />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card delay={0} className="space-y-3 p-5 text-[13px]">
           <h3 className="text-[15px] font-semibold">Connection</h3>
@@ -48,7 +48,7 @@ export default function SettingsPage() {
         </Card>
         <Card delay={3} className="p-5 text-[13px]">
           <h3 className="mb-2 text-[15px] font-semibold">About</h3>
-          <p className="text-muted">BusMate is a college transportation technology prototype. Arrival times are estimates, not guarantees. Data labeled DEMO / SIMULATION is never mixed with real tracking.</p>
+          <p className="text-muted">BusMate tracks government buses live for the depot, crew and passengers. Arrival times are estimates, not guarantees. Data labelled DEMO / SIMULATION is never mixed with real tracking.</p>
           <Credit className="text-subtle mt-3" />
         </Card>
       </div>
@@ -56,13 +56,13 @@ export default function SettingsPage() {
   );
 }
 
-type RuleForm = { lateAlertMinutes: string; longStopMinutes: string; offRouteAlertKm: string; offRouteAlertEvening: boolean };
+type RuleForm = { lateAlertMinutes: string; longStopMinutes: string; offRouteAlertKm: string; offRouteAlertBothWays: boolean };
 const toForm = (o: OpsSettings): RuleForm => ({
   lateAlertMinutes: String(o.lateAlertMinutes), longStopMinutes: String(o.longStopMinutes),
-  offRouteAlertKm: String(o.offRouteAlertKm), offRouteAlertEvening: o.offRouteAlertEvening,
+  offRouteAlertKm: String(o.offRouteAlertKm), offRouteAlertBothWays: o.offRouteAlertBothWays,
 });
 
-/** Thresholds for the transport alerts (GET/PUT /ops/settings). */
+/** Thresholds for the depot alerts (GET/PUT /ops/settings). */
 function TransportRulesCard() {
   const settings = useAsync(() => opsApi.settings(), []);
   const [form, setForm] = useState<RuleForm | null>(null);
@@ -85,7 +85,7 @@ function TransportRulesCard() {
     if (!Number.isFinite(offKm) || offKm < 0.5 || offKm > 20) { setError("Off-route alert: a distance from 0.5 to 20 km."); return; }
     setBusy(true); setError(null); setSaved(false);
     try {
-      const next = await opsApi.saveSettings({ lateAlertMinutes: late, longStopMinutes: stop, offRouteAlertKm: offKm, offRouteAlertEvening: form.offRouteAlertEvening });
+      const next = await opsApi.saveSettings({ lateAlertMinutes: late, longStopMinutes: stop, offRouteAlertKm: offKm, offRouteAlertBothWays: form.offRouteAlertBothWays });
       settings.setData(next);
       setForm(toForm(next));
       setSaved(true);
@@ -100,8 +100,8 @@ function TransportRulesCard() {
   return (
     <Card delay={2} className="space-y-3 p-5 text-[13px] lg:row-span-2">
       <div>
-        <h3 className="text-[15px] font-semibold">Transport rules</h3>
-        <p className="text-muted mt-0.5 text-xs">When the admin and transport team get an alert. Every event is still saved in Trip logs.</p>
+        <h3 className="text-[15px] font-semibold">Depot rules</h3>
+        <p className="text-muted mt-0.5 text-xs">When admins and depot staff get an alert. Every event is still saved in Trip logs.</p>
       </div>
       {settings.error && <ErrorBox message={settings.error} onRetry={settings.reload} />}
       {!form ? (settings.loading ? <div className="space-y-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10" />)}</div> : null) : (
@@ -109,7 +109,7 @@ function TransportRulesCard() {
           <div className={cn(row, "pb-3")}>
             <div>
               <div className="font-medium">Late alert after</div>
-              <div className="text-muted text-xs">Morning run: when a bus is this far behind the route sheet time at a stop.</div>
+              <div className="text-muted text-xs">When a bus is this far behind the timetable at a stop.</div>
             </div>
             <span className="flex shrink-0 items-center gap-1.5"><Input className="h-8 w-20" type="number" min={3} max={60} value={form.lateAlertMinutes} onChange={set("lateAlertMinutes")} /> <span className="text-muted text-xs">min</span></span>
           </div>
@@ -123,17 +123,17 @@ function TransportRulesCard() {
           <div className={cn(row, "py-3")}>
             <div>
               <div className="font-medium">Off-route alert at</div>
-              <div className="text-muted text-xs">Morning run: when a bus goes this far away from its route. Smaller detours are only logged.</div>
+              <div className="text-muted text-xs">When a bus goes this far away from its route. Smaller detours are only logged.</div>
             </div>
             <span className="flex shrink-0 items-center gap-1.5"><Input className="h-8 w-20" type="number" min={0.5} max={20} step={0.5} value={form.offRouteAlertKm} onChange={set("offRouteAlertKm")} /> <span className="text-muted text-xs">km</span></span>
           </div>
           <div className={cn(row, "pt-3")}>
             <div>
-              <div className="font-medium">Also alert off-route in the evening</div>
-              <div className="text-muted text-xs">Off by default: in the evening drivers often take other roads to avoid traffic. Route changes are still logged.</div>
+              <div className="font-medium">Alert for both directions</div>
+              <div className="text-muted text-xs">On: off-route alerts for UP and DOWN trips. Off: only UP trips alert; DOWN route changes are still logged.</div>
             </div>
-            <Switch label="Also alert off-route in the evening" checked={form.offRouteAlertEvening}
-              onChange={(v) => { setForm((f) => (f ? { ...f, offRouteAlertEvening: v } : f)); setSaved(false); }} />
+            <Switch label="Alert for both directions" checked={form.offRouteAlertBothWays}
+              onChange={(v) => { setForm((f) => (f ? { ...f, offRouteAlertBothWays: v } : f)); setSaved(false); }} />
           </div>
         </div>
       )}
@@ -142,6 +142,9 @@ function TransportRulesCard() {
         <Button loading={busy} disabled={!form} onClick={save}>Save rules</Button>
         {saved && <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">Saved</span>}
       </div>
+      <p className="text-muted border-t border-[var(--border)] pt-3 text-xs">
+        Speed limits (default and per bus) are set on the <Link href="/alerts" className="font-semibold text-primary-text hover:underline">Alerts</Link> page under “Speed limits”.
+      </p>
     </Card>
   );
 }

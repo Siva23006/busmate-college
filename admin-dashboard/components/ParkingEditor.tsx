@@ -46,7 +46,7 @@ export function ParkingEditor({ bus, onClose, onSaved }: { bus: Bus | null; onCl
 
   async function clear() {
     if (!bus) return;
-    if (!confirm(`Remove the parking area for ${bus.bus_number}? Parking checks stop for this bus.`)) return;
+    if (!confirm(`Remove the depot parking for ${bus.bus_number}? Parking checks stop for this bus.`)) return;
     setSaving("clear"); setError(null);
     try { const { bus: saved } = await opsApi.setParking(bus.id, { clear: true }); onSaved(saved); }
     catch (err) { setError(errorMessage(err)); } finally { setSaving(null); }
@@ -59,7 +59,7 @@ export function ParkingEditor({ bus, onClose, onSaved }: { bus: Bus | null; onCl
   }
 
   return (
-    <Modal open={!!bus} wide title={bus ? `Parking area · ${bus.bus_number}` : "Parking area"} onClose={onClose}
+    <Modal open={!!bus} wide title={bus ? `Depot parking · ${bus.bus_number}` : "Depot parking"} onClose={onClose}
       footer={<>
         {hasParking && <Button variant="ghost" className="mr-auto !text-red-600" loading={saving === "clear"} disabled={!!saving} onClick={clear}><Trash2 className="h-3.5 w-3.5" /> Clear parking</Button>}
         <Button variant="secondary" onClick={onClose}>Cancel</Button>
@@ -90,7 +90,7 @@ export function ParkingEditor({ bus, onClose, onSaved }: { bus: Bus | null; onCl
         <span className="text-muted num text-xs">{pos ? `${pos.lat.toFixed(5)}, ${pos.lng.toFixed(5)}` : "No point yet"}</span>
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Name"><Input value={name} onChange={(e: { target: { value: string } }) => setName(e.target.value)} placeholder="College parking A" maxLength={100} /></Field>
+        <Field label="Name"><Input value={name} onChange={(e: { target: { value: string } }) => setName(e.target.value)} placeholder="Basin Bridge depot, bay 3" maxLength={100} /></Field>
         <Field label={`Radius: ${radius} m`} hint="Inside this circle counts as parked (30–2000 m).">
           <div className="flex items-center gap-3 pt-1.5">
             <input type="range" min={MIN_R} max={MAX_R} step={10} value={radius} onChange={(e: { target: { value: string } }) => setRadius(Number(e.target.value))}

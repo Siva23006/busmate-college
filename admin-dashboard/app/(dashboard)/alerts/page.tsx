@@ -1,10 +1,10 @@
 "use client";
-// Alerts: only the problems an admin must act on (SOS, breakdown, overspeed, bus offline, off route,
-// running late, long stops, location off, trip not started, not parked), grouped day by day, plus the
+// Alerts: problems the depot must act on (crew and passenger SOS, breakdown, overspeed, harsh driving, bus offline,
+// off route, running late, long stops, location off, trip not started, not parked), grouped day by day, plus the
 // speed-limit settings used for overspeed alerts.
 import Link from "next/link";
 import { useMemo, useState } from "react";
-import { BellOff, CheckCheck, CheckCircle2, ExternalLink, Gauge, ScrollText, Siren, WifiOff, Wrench } from "lucide-react";
+import { BellOff, CheckCheck, CheckCircle2, ExternalLink, Gauge, Phone, ScrollText, Siren, UserRound, WifiOff, Wrench } from "lucide-react";
 import { useAsync } from "@/hooks/useAsync";
 import { useLiveBuses } from "@/hooks/useLiveBuses";
 import { alertApi, type SpeedSettings } from "@/services/busmate";
@@ -15,7 +15,7 @@ import { useRole } from "@/components/AuthProvider";
 import { ALERT_META, TONE_TILE, logsHref, mapsLink } from "@/components/ops";
 import { Badge, Button, Card, EmptyState, ErrorBox, Field, Input, Modal, PageHeader, Segmented, TableSkeleton, cn, type Tone } from "@/components/ui";
 
-type Kind = "ALL" | "SOS" | "BREAKDOWN" | "OVERSPEED" | "BUS_OFFLINE" | "ROUTE_DEVIATION" | "LATE" | "LONG_STOP" | "LOCATION_OFF" | "NOT_STARTED" | "NOT_PARKED";
+type Kind = "ALL" | "SOS" | "PASSENGER_SOS" | "BREAKDOWN" | "OVERSPEED" | "HARSH_DRIVING" | "BUS_OFFLINE" | "ROUTE_DEVIATION" | "LATE" | "LONG_STOP" | "LOCATION_OFF" | "NOT_STARTED" | "NOT_PARKED";
 const KIND_ICON: Record<string, typeof Gauge> = {
   OVERSPEED: Gauge, BUS_OFFLINE: WifiOff, SOS: Siren, BREAKDOWN: Wrench,
   ...Object.fromEntries(Object.entries(ALERT_META).map(([k, v]) => [k, v.icon])),
@@ -24,22 +24,37 @@ const KIND_TONE: Record<string, Tone> = {
   OVERSPEED: "red", BUS_OFFLINE: "amber", SOS: "red", BREAKDOWN: "red",
   ...Object.fromEntries(Object.entries(ALERT_META).map(([k, v]) => [k, v.tone])),
 };
-/** Plain title per alert type (new transport types first, then the shared list). */
+/** Plain title per alert type (depot types first, then the shared list). */
 const kindTitle = (type: string) => ALERT_META[type]?.label ?? alertTitle(type);
 const KIND_FILTERS: { value: Exclude<Kind, "ALL">; label: string }[] = [
-  { value: "SOS", label: "SOS" },
+  { value: "SOS", label: "Crew SOS" },
+  { value: "PASSENGER_SOS", label: "Passenger SOS" },
   { value: "BREAKDOWN", label: "Breakdown" },
   { value: "OVERSPEED", label: "Overspeed" },
+  { value: "HARSH_DRIVING", label: "Harsh driving" },
   { value: "BUS_OFFLINE", label: "Bus offline" },
   { value: "ROUTE_DEVIATION", label: "Off route" },
   { value: "LATE", label: "Running late" },
-  { value: "LONG_STOP", label: "Stopped 10+ min" },
+  { value: "LONG_STOP", label: "Long stop" },
   { value: "LOCATION_OFF", label: "Location off" },
   { value: "NOT_STARTED", label: "Not started" },
   { value: "NOT_PARKED", label: "Not parked" },
 ];
 /** Emergencies get a red row, not just a red icon. */
-const EMERGENCY = new Set(["SOS", "BREAKDOWN"]);
+const EMERGENCY = new Set(["SOS", "PASSENGER_SOS", "BREAKDOWN"]);
+
+/** "PASSENGER SOS from Priya (98400 12345) on …" -> { name, phone }. */
+function passengerOf(message: string): { name: string; phone: string | null } | null {
+  const m = /from\s+(.+?)(?:\s+\(([^)]+)\))?(?:\s+on\s|[:.]|$)/i.exec(message);
+  return m ? { name: m[1].trim(), phone: m[2]?.trim() ?? null } : null;
+}
+
+/** Harsh driving alerts are about sudden braking or acceleration. */
+function harshKind(message: string): string | null {
+  if (/brak/i.test(message)) return "Sudden braking";
+  if (/accel/i.test(message)) return "Sudden acceleration";
+  return null;
+}
 
 const MAP_LINK = /https:\/\/(?:www\.)?(?:maps\.google\.[a-z.]+|google\.[a-z.]+\/maps|maps\.app\.goo\.gl)\S*/i;
 
@@ -91,7 +106,7 @@ export default function AlertsPage() {
     <>
       <PageHeader
         title="Alerts"
-        subtitle="Only problems you need to act on: driver SOS, breakdowns, overspeed, bus offline, off route, running late, long stops, location off, trips not started and buses not parked. Resolve an alert once it is handled."
+        subtitle="Problems to act on. Resolve an alert once it is handled."
         actions={<>
           {isAdmin && <Button variant="secondary" onClick={() => setSpeedOpen(true)}><Gauge className="h-4 w-4" /> Speed limits</Button>}
           {!resolved && all.length > 0 && <Button variant="secondary" onClick={resolveAll}><CheckCheck className="h-4 w-4" /> Resolve all</Button>}
@@ -112,7 +127,7 @@ export default function AlertsPage() {
         <Card>
           <EmptyState icon={resolved ? BellOff : CheckCircle2}
             title={resolved ? "No resolved alerts yet" : "No open alerts"}
-            text={resolved ? "Alerts you resolve are kept here for reference." : "All buses are behaving. New alerts appear here and in the bell at the top."} />
+            text={resolved ? "Alerts you resolve are kept here for reference." : "New alerts appear here and in the bell at the top."} />
         </Card>
       ) : (
         <div className="space-y-5">
@@ -128,6 +143,8 @@ export default function AlertsPage() {
                   const tone = KIND_TONE[a.type] ?? "slate";
                   const emergency = EMERGENCY.has(a.type);
                   const { text, link } = splitMapLink(a.message);
+                  const pax = a.type === "PASSENGER_SOS" ? passengerOf(a.message) : null;
+                  const harsh = a.type === "HARSH_DRIVING" ? harshKind(a.message) : null;
                   const pointLink = link ? null : mapsLink(a.latitude, a.longitude);
                   const logLink = a.event_id != null ? logsHref({ date: localDate(new Date(a.created_at)), busId: a.bus_id }) : null;
                   return (
@@ -141,8 +158,15 @@ export default function AlertsPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <span className={cn("text-[13px] font-semibold", emergency && "text-red-700 dark:text-red-300")}>{kindTitle(a.type)}</span>
                           {a.bus_number && <Badge tone="slate">{a.bus_number}</Badge>}
+                          {harsh && <Badge tone="amber">{harsh}</Badge>}
                           {a.severity === "CRITICAL" && !a.resolved && <Badge tone="red" dot pulse>Critical</Badge>}
                         </div>
+                        {pax && (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] font-semibold text-red-700 dark:text-red-300">
+                            <span className="inline-flex items-center gap-1"><UserRound className="h-3.5 w-3.5" />{pax.name}</span>
+                            {pax.phone && <a href={`tel:${pax.phone.replace(/[^\d+]/g, "")}`} className="inline-flex items-center gap-1 underline-offset-2 hover:underline"><Phone className="h-3.5 w-3.5" />{pax.phone}</a>}
+                          </div>
+                        )}
                         <p className="text-muted mt-0.5 text-[13px]">{text}</p>
                         {link && (
                           <a href={link} target="_blank" rel="noopener noreferrer"
@@ -218,7 +242,7 @@ function SpeedLimitModal({ onClose }: { onClose: () => void }) {
       {error && <ErrorBox message={error} />}
       {!data ? <TableSkeleton rows={3} /> : (
         <div className="space-y-4 text-[13px]">
-          <p className="text-muted">An <b>Overspeed</b> alert is raised when a bus goes faster than its limit. The driver app also shows the speed in red.</p>
+          <p className="text-muted">An <b>Overspeed</b> alert is raised when a bus goes faster than its limit. The crew app also shows the speed in red.</p>
           <Field label="Default limit for all buses (km/h)">
             <Input type="number" min={10} max={150} value={defValue} onChange={(e) => setDef(e.target.value)} />
           </Field>

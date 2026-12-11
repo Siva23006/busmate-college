@@ -55,7 +55,7 @@ async function track(req, res) {
     const events = await tripModel.stopEvents(t.id, t.direction);
     const stopEvents = events.map((e) => {
       const stop = stopById.get(String(e.stop_id));
-      const scheduled = t.direction === 'TO_COLLEGE' && stop ? stop.estimated_time : null;
+      const scheduled = t.direction === 'UP' && stop ? stop.estimated_time : null;
       const sched = scheduleMinutes(scheduled);
       const delayMinutes = sched != null && e.arrived_at ? minutesOfDay(e.arrived_at) - sched : null;
       return {
@@ -82,8 +82,8 @@ async function track(req, res) {
 
   const real = detailed.filter((t) => !t.isSimulation);
   const firstOf = (dir) => (real.find((t) => t.direction === dir) || detailed.find((t) => t.direction === dir)) || null;
-  const morning = firstOf('TO_COLLEGE');
-  const evening = firstOf('FROM_COLLEGE');
+  const morning = firstOf('UP');
+  const evening = firstOf('DOWN');
 
   const active = bus.active_trip_id ? detailed.find((t) => t.id === bus.active_trip_id)
     || (await tripModel.findById(bus.active_trip_id)) : null;

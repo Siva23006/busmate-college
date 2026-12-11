@@ -40,7 +40,9 @@ function parseQuery(search: string) {
   };
 }
 
-const directionText = (d: string | null) => (d === "FROM_COLLEGE" ? "Evening" : d === "TO_COLLEGE" ? "Morning" : null);
+const directionText = (d: string | null) => (d === "UP" || d === "DOWN" ? d : null);
+/** Bus number, or the route when the entry has no bus (e.g. a departure that never started). */
+const subjectOf = (e: Pick<OpsEvent, "bus_number" | "route_name">) => e.bus_number ?? e.route_name ?? "No bus";
 
 export default function LogsPage() {
   const today = localDate();
@@ -185,13 +187,13 @@ function LogRow({ e, onOpen }: { e: OpsEvent; onOpen: () => void }) {
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="text-[13px] font-semibold">{meta.label}</span>
-          <Badge tone="slate">{e.bus_number}</Badge>
+          <Badge tone="slate">{subjectOf(e)}</Badge>
           {dir && <span className="text-muted text-[11px]">{dir}</span>}
           {ongoing && <Badge tone="amber" dot pulse>Ongoing</Badge>}
         </div>
         {e.message && <p className="text-muted mt-0.5 text-[13px]">{e.message}</p>}
         {facts.length > 0 && <p className="mt-0.5 text-xs font-medium">{facts.join(" · ")}</p>}
-        {e.driver_name && <p className="text-subtle mt-0.5 flex items-center gap-1 text-[11px]"><UserRound className="h-3 w-3" /> {e.driver_name}{e.route_name ? ` · ${e.route_name}` : ""}</p>}
+        {(e.driver_name || (e.bus_number && e.route_name)) && <p className="text-subtle mt-0.5 flex items-center gap-1 text-[11px]"><UserRound className="h-3 w-3" /> {[e.driver_name, e.bus_number ? e.route_name : null].filter(Boolean).join(" · ")}</p>}
       </div>
       <span className="text-muted num shrink-0 text-right text-xs">{eventTimeRange(e)}</span>
     </button>
@@ -215,7 +217,7 @@ function LogDetailModal({ entry, onClose }: { entry: OpsEvent; onClose: () => vo
   const dir = directionText(ev.direction);
 
   return (
-    <Modal open wide title={`${meta.label} · ${ev.bus_number}`} onClose={onClose}
+    <Modal open wide title={`${meta.label} · ${subjectOf(ev)}`} onClose={onClose}
       footer={<>
         {link && (
           <a href={link} target="_blank" rel="noopener noreferrer"
@@ -227,8 +229,8 @@ function LogDetailModal({ entry, onClose }: { entry: OpsEvent; onClose: () => vo
       </>}>
       <div className="grid gap-x-6 gap-y-1.5 text-[13px] sm:grid-cols-2">
         <div><span className="text-muted">Time: </span>{eventTimeRange(ev)}</div>
-        <div><span className="text-muted">Bus: </span>{ev.bus_number}{dir ? ` · ${dir}` : ""}</div>
-        {ev.driver_name && <div><span className="text-muted">Driver: </span>{ev.driver_name}</div>}
+        <div><span className="text-muted">Bus: </span>{ev.bus_number ?? "None"}{dir ? ` · ${dir}` : ""}</div>
+        {ev.driver_name && <div><span className="text-muted">Crew: </span>{ev.driver_name}</div>}
         {(detail?.route?.name ?? ev.route_name) && <div><span className="text-muted">Route: </span>{detail?.route?.name ?? ev.route_name}</div>}
         {ev.alerted && <div><span className="text-muted">Alert: </span>sent at {anyTime(ev.created_at)}</div>}
       </div>

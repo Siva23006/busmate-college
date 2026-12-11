@@ -1,5 +1,5 @@
 "use client";
-// Team: admin and transport-team accounts for this portal (admins only). Data: /team.
+// Team: admin and depot staff accounts for this portal (admins only). Data: /team.
 import { useState } from "react";
 import { Pencil, ShieldCheck, UserPlus, Users } from "lucide-react";
 import { useAsync } from "@/hooks/useAsync";
@@ -12,7 +12,7 @@ import { AdminOnlyCard, Switch } from "@/components/ops";
 import { Badge, Button, Card, EmptyState, ErrorBox, Field, Input, Modal, PageHeader, Select, Table, TableSkeleton, Td } from "@/components/ui";
 
 type TeamRole = TeamMember["role"];
-const TRANSPORT_HINT = "Transport team: can follow buses, see alerts, Today, Trip logs and reports. Cannot change buses, routes, stops or people.";
+const TRANSPORT_HINT = "Depot staff: can follow buses and see alerts, Today, Trip logs, reports and Lost and Found. Cannot change buses, routes, stops or people.";
 const ADMIN_HINT = "Admin: full access, including buses, routes, people, settings and this team page.";
 
 export default function TeamPage() {
@@ -27,14 +27,14 @@ export default function TeamPage() {
   const list = [...(team.data ?? [])].sort((a, b) => Number(b.is_active) - Number(a.is_active) || a.role.localeCompare(b.role) || a.name.localeCompare(b.name));
   return (
     <>
-      <PageHeader title="Team" subtitle="Who can sign in to this portal. Admins manage everything; the transport team follows buses, alerts, trip logs and reports."
+      <PageHeader title="Team" subtitle="Who can sign in to this portal. Admins manage everything; depot staff follow buses, alerts, trip logs and reports."
         actions={<Button onClick={() => setAdding(true)}><UserPlus className="h-4 w-4" /> Add member</Button>} />
 
       {team.error && <div className="mb-4"><ErrorBox message={team.error} onRetry={team.reload} /></div>}
 
       <Card>
         {team.loading && !team.data ? <TableSkeleton /> : !list.length ? (
-          <EmptyState icon={Users} title="No team members yet" text="Add an admin or a transport-team account." action={<Button onClick={() => setAdding(true)}><UserPlus className="h-4 w-4" /> Add member</Button>} />
+          <EmptyState icon={Users} title="No team members yet" text="Add an admin or a depot staff account." action={<Button onClick={() => setAdding(true)}><UserPlus className="h-4 w-4" /> Add member</Button>} />
         ) : (
           <Table head={["Name", "Email", "Phone", "Role", "Status", "Added", ""]}>
             {list.map((m) => (
@@ -64,7 +64,7 @@ function RoleSelect({ value, onChange, disabled }: { value: TeamRole; onChange: 
   return (
     <Field label="Role" hint={value === "TRANSPORT" ? TRANSPORT_HINT : ADMIN_HINT}>
       <Select value={value} disabled={disabled} onChange={(e) => onChange(e.target.value === "ADMIN" ? "ADMIN" : "TRANSPORT")}>
-        <option value="TRANSPORT">Transport team</option>
+        <option value="TRANSPORT">Depot staff</option>
         <option value="ADMIN">Admin</option>
       </Select>
     </Field>

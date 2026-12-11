@@ -10,14 +10,19 @@ const m = require('../controllers/managementController');
 const ops = require('../controllers/operationsController');
 const trackCtl = require('../controllers/trackController');
 const opsCtl = require('../controllers/opsController');
+const crew = require('../controllers/crewController');
+const pax = require('../controllers/passengerController');
+const depot = require('../controllers/depotController');
 const db = require('../config/db');
 
 const router = express.Router();
+// Roles: ADMIN (depot admin), TRANSPORT (depot staff: monitor only), DRIVER (crew: drivers and
+// conductors), PASSENGER (public, self sign-up).
 const ADMIN = requireRole('ADMIN');
 const DRIVER = requireRole('DRIVER');
-const STUDENT = requireRole('STUDENT');
-const ANY = requireRole('ADMIN', 'TRANSPORT', 'DRIVER', 'STUDENT');
-// Admin + transport team: tracking, alerts, logs, reports (no editing of buses, routes, people).
+const PASSENGER = requireRole('PASSENGER');
+const ANY = requireRole('ADMIN', 'TRANSPORT', 'DRIVER', 'PASSENGER');
+// Admin + depot staff: tracking, alerts, logs, reports (no editing of buses, routes, people).
 const STAFF = requireRole('ADMIN', 'TRANSPORT');
 const byId = validate({ params: v.idParam });
 
@@ -37,6 +42,13 @@ const resetLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHea
 router.post('/auth/forgot-password', resetLimiter, validate({ body: v.forgotPassword }), h(auth.forgotPassword));
 router.put('/me/password', requireAuth, loginLimiter, validate({ body: v.changePassword }), h(auth.changePassword));
 router.post('/auth/register', requireAuth, ADMIN, validate({ body: v.register }), h(auth.register));
+const signupLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false,
+  message: { error: { code: 'TOO_MANY_ATTEMPTS', message: 'Too many sign-ups from this network. Try again later.' } } });
+router.post('/auth/signup', signupLimiter, validate({ body: v.signup }), h(auth.signup));
+
+// ---------- Public (no login): the "share my trip" page for family members ----------
+const shareLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
+router.get('/public/share/:token', shareLimiter, h(pax.publicShare));
 router.get('/auth/me', requireAuth, h(auth.me));
 router.put('/me/fcm-token', requireAuth, validate({ body: v.fcmToken }), h(auth.setFcmToken));
 router.put('/me/notifications', requireAuth, validate({ body: v.notificationPrefs }), h(auth.setNotificationPrefs));
@@ -75,16 +87,18 @@ router.post('/drivers', ADMIN, validate({ body: v.driverCreate }), h(m.drivers.c
 router.get('/drivers/:id', STAFF, byId, h(m.drivers.get));
 router.put('/drivers/:id', ADMIN, validate({ params: v.idParam, body: v.driverUpdate }), h(m.drivers.update));
 
-// ---------- Students ----------
-router.get('/students', ADMIN, validate({ query: v.studentsQuery }), h(m.students.list));
-router.post('/students', ADMIN, validate({ body: v.studentCreate }), h(m.students.create));
-router.get('/students/:id', ADMIN, byId, h(m.students.get));
-router.put('/students/:id', ADMIN, validate({ params: v.idParam, body: v.studentUpdate }), h(m.students.update));
-router.delete('/students/:id', ADMIN, byId, h(m.students.remove));
+// ---------- Passengers (admin) ----------
+router.get('/passengers', STAFF, validate({ query: v.passengersQuery }), h(depot.passengers));
+router.put('/passengers/:id', ADMIN, validate({ params: v.idParam, body: v.passengerUpdate }), h(depot.passengerUpdate));
+
+// ---------- Timetable ----------
+router.get('/routes/:id/schedules', ANY, byId, h(depot.schedules));
+router.post('/routes/:id/schedules', ADMIN, validate({ params: v.idParam, body: v.scheduleCreate }), h(depot.scheduleCreate));
+router.put('/schedules/:id', ADMIN, validate({ params: v.idParam, body: v.scheduleUpdate }), h(depot.scheduleUpdate));
+router.delete('/schedules/:id', ADMIN, byId, h(depot.scheduleRemove));
 
 // ---------- Trips ----------
-router.post('/trips/start', DRIVER, validate({ body: v.tripStart }), h(ops.trips.start));
-router.post('/trips/end', requireRole('DRIVER', 'ADMIN', 'TRANSPORT'), validate({ body: v.tripEnd }), h(ops.trips.end));
+router.post('/trips/end', STAFF, validate({ body: v.tripEnd }), h(ops.trips.end));
 router.get('/trips', STAFF, validate({ query: v.tripsQuery }), h(ops.trips.list));
 router.get('/trips/active', ANY, h(ops.trips.active));
 router.get('/trips/:id', STAFF, byId, h(ops.trips.get));
@@ -93,23 +107,45 @@ router.get('/trips/:id/path', STAFF, byId, h(ops.trips.path));
 // ---------- Tracking (REST fallback; the app normally uses Socket.IO) ----------
 const trackingLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false });
 router.post('/tracking/location', DRIVER, trackingLimiter, validate({ body: v.location }), h(ops.postLocation));
+// Low network: points stored on the phone while offline, sent together.
+router.post('/tracking/batch', DRIVER, trackingLimiter, validate({ body: v.locationBatch }), h(crew.locationBatch));
 
-// ---------- Driver / student app screens ----------
-router.get('/driver/home', DRIVER, h(ops.driverHome));
-router.get('/driver/trips', DRIVER, h(ops.driverTrips));
-router.get('/student/home', STUDENT, h(ops.studentHome));
-router.get('/student/buses', STUDENT, h(ops.studentBuses));
-router.put('/student/bus', STUDENT, validate({ body: v.chooseBus }), h(ops.studentChooseBus));
-router.put('/student/stop', STUDENT, validate({ body: v.chooseStop }), h(ops.studentChooseStop));
+// ---------- Crew app (drivers and conductors) ----------
+router.get('/crew/home', DRIVER, h(crew.home));
+router.get('/crew/trips', DRIVER, h(crew.myTrips));
+router.post('/crew/duty/start', DRIVER, validate({ body: v.dutyStart }), h(crew.startDuty));
+router.post('/crew/duty/end', DRIVER, validate({ body: v.tripEnd }), h(crew.endDuty));
+router.post('/crew/tickets', DRIVER, trackingLimiter, validate({ body: v.tickets }), h(crew.issueTickets));
+router.get('/crew/trip/:id/tickets', DRIVER, byId, h(crew.tripTickets));
+router.post('/crew/crowd', DRIVER, validate({ body: v.crowdAdjust }), h(crew.adjustCrowd));
+router.post('/crew/driving-events', DRIVER, trackingLimiter, validate({ body: v.drivingEvents }), h(crew.drivingEvents));
+router.post('/crew/sos', DRIVER, validate({ body: v.sos }), h(feat.sos));
+router.post('/crew/delay', DRIVER, validate({ body: v.driverDelay }), h(feat.delay));
+
+// ---------- Passenger app ----------
+router.get('/passenger/home', PASSENGER, h(pax.home));
+router.get('/passenger/stops', ANY, validate({ query: v.passengerStopsQuery }), h(pax.stops));
+router.get('/passenger/search', ANY, validate({ query: v.searchQuery }), h(pax.search));
+router.get('/passenger/bus-by-number', ANY, validate({ query: v.busNumberQuery }), h(pax.busByNumber));
+router.get('/passenger/bus/:id', ANY, byId, h(pax.bus));
+router.post('/passenger/watch', PASSENGER, validate({ body: v.watchCreate }), h(pax.createWatch));
+router.put('/passenger/watch/:id', PASSENGER, validate({ params: v.idParam, body: v.watchUpdate }), h(pax.updateWatch));
+router.delete('/passenger/watch/:id', PASSENGER, byId, h(pax.endWatch));
+router.post('/passenger/watch/:id/share', PASSENGER, byId, h(pax.shareWatch));
+router.post('/passenger/sos', PASSENGER, validate({ body: v.passengerSos }), h(pax.sos));
+router.post('/passenger/location', PASSENGER, trackingLimiter, validate({ body: v.passengerLocation }), h(pax.location));
+router.post('/lost-items', PASSENGER, validate({ body: v.lostCreate }), h(pax.reportLost));
+router.get('/lost-items/mine', PASSENGER, h(pax.myLost));
+router.get('/lost-items', STAFF, validate({ query: v.lostQuery }), h(pax.lostList));
+router.put('/lost-items/:id', STAFF, validate({ params: v.idParam, body: v.lostUpdate }), h(pax.lostUpdate));
 
 // ---------- Admin dashboard ----------
-router.get('/dashboard/stats', STAFF, h(ops.dashboardStats));
+router.get('/dashboard/stats', STAFF, h(depot.stats));
+router.get('/reports/behaviour', STAFF, validate({ query: v.reportQuery }), h(depot.behaviour));
+router.get('/reports/crowd', STAFF, validate({ query: v.reportQuery }), h(depot.crowd));
 router.get('/alerts', STAFF, h(ops.alerts.list));
 router.patch('/alerts/:id/resolve', STAFF, byId, h(ops.alerts.resolve));
-router.post('/driver/sos', DRIVER, validate({ body: v.sos }), h(feat.sos));
-router.post('/driver/delay', DRIVER, validate({ body: v.driverDelay }), h(feat.delay));
 router.get('/buses/:id/messages', ANY, byId, h(feat.busMessages));
-router.post('/students/bulk', ADMIN, validate({ body: v.bulkStudents }), h(feat.bulkStudents));
 router.get('/reports/monthly', STAFF, validate({ query: v.reportQuery }), h(feat.monthlyReport));
 router.get('/me', requireAuth, h(feat.getMe));
 router.put('/me', requireAuth, validate({ body: v.updateMe }), h(feat.updateMe));

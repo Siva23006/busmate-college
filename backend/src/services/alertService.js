@@ -7,6 +7,7 @@ const THROTTLE_MS = 5 * 60 * 1000;
 const IMPORTANT_TYPES = [
   'SOS', 'BREAKDOWN', 'OVERSPEED', 'BUS_OFFLINE', 'ROUTE_DEVIATION',
   'LATE', 'LONG_STOP', 'LOCATION_OFF', 'NOT_STARTED', 'NOT_PARKED',
+  'PASSENGER_SOS', 'HARSH_DRIVING',
 ];
 const lastRaised = new Map(); // `${busId}:${type}` -> time
 

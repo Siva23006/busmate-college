@@ -5,7 +5,6 @@ const { haversine } = require('../utils/geo');
 const busModel = require('../models/busModel');
 const driverModel = require('../models/driverModel');
 const tripModel = require('../models/tripModel');
-const studentModel = require('../models/studentModel');
 const realtime = require('./realtime');
 const notificationService = require('./notificationService');
 const tripState = require('./tripState');
@@ -13,55 +12,9 @@ const opsService = require('./opsService');
 
 async function driverForUser(user) {
   const driver = await driverModel.findByUserId(user.id);
-  if (!driver) throw AppError.forbidden('This account is not linked to a driver profile.');
-  if (driver.status !== 'ACTIVE' || !driver.is_active) throw AppError.forbidden('Your driver account is disabled. Contact the transport office.');
+  if (!driver) throw AppError.forbidden('This account is not linked to a crew (staff) profile.');
+  if (driver.status !== 'ACTIVE' || !driver.is_active) throw AppError.forbidden('Your staff account is disabled. Contact the depot.');
   return driver;
-}
-
-/**
- * Driver starts a trip on a bus assigned to them.
- * isSimulation: only allowed when ALLOW_SIMULATION=true; such trips are labeled DEMO / SIMULATION everywhere.
- * direction: TO_COLLEGE (morning, stops in stored order) or FROM_COLLEGE (evening, stops reversed).
- */
-async function startTrip(user, busId, { isSimulation = false, direction = 'TO_COLLEGE' } = {}) {
-  if (isSimulation && !env.allowSimulation) throw AppError.forbidden('Simulation mode is disabled on this server.');
-  const driver = await driverForUser(user);
-  const bus = await busModel.findById(busId);
-  if (!bus) throw AppError.notFound('Bus');
-  if (String(bus.driver_id) !== String(driver.id)) throw AppError.forbidden('This bus is not assigned to you.');
-  if (bus.status === 'MAINTENANCE') throw AppError.badRequest('This bus is marked as under maintenance.');
-  if (!bus.route_id) throw AppError.badRequest('This bus has no route assigned. Contact the transport office.');
-
-  const existing = await tripModel.findActiveByBus(busId);
-  if (existing) {
-    // Same driver re-opening the app: resume the trip instead of failing.
-    if (String(existing.driver_id) === String(driver.id)) return { trip: existing, resumed: true };
-    throw AppError.conflict('This bus already has an active trip.');
-  }
-
-  const tripId = await db.withTransaction(async (client) => {
-    const id = await tripModel.createActive({ busId, driverId: driver.id, routeId: bus.route_id, isSimulation, direction }, client);
-    await client.query(`UPDATE buses SET status = 'ACTIVE' WHERE id = $1`, [busId]);
-    return id;
-  });
-  const trip = await tripModel.findById(tripId);
-  await opsService.onTripStarted(trip);
-
-  const event = { tripId, busId: Number(busId), busNumber: bus.bus_number, routeId: bus.route_id, startTime: trip.start_time, isSimulation, direction };
-  realtime.toBusAndAdmins(busId, 'trip:started', event);
-  realtime.toBusAndAdmins(busId, 'bus:status', { busId: Number(busId), status: 'ACTIVE', tripId, direction, at: new Date().toISOString() });
-
-  // Never send real notifications to students for simulated trips.
-  if (!isSimulation) {
-    const students = await studentModel.listForBus(busId, bus.route_id);
-    notificationService.notify(students, {
-      title: `${bus.bus_number} started`,
-      message: direction === 'FROM_COLLEGE' ? 'Bus has left the college.' : `${bus.bus_number} has started its trip to the college.`,
-      type: 'TRIP_STARTED',
-      data: { busId, tripId, direction },
-    }).catch((e) => console.warn('[notify] trip start:', e.message));
-  }
-  return { trip, resumed: false };
 }
 
 /** Sum of distances between consecutive reliable points, ignoring impossible GPS jumps. */
@@ -83,8 +36,9 @@ async function endTrip(user, tripId, { byAdmin = false } = {}) {
   if (!trip) throw AppError.notFound('Trip');
   if (trip.status !== 'ACTIVE') throw AppError.badRequest('This trip is not active.');
   if (!byAdmin) {
-    const driver = await driverForUser(user);
-    if (String(trip.driver_id) !== String(driver.id)) throw AppError.forbidden('This is not your trip.');
+    const crew = await driverForUser(user);
+    const { rows } = await db.query('SELECT 1 FROM trip_crew WHERE trip_id = $1 AND crew_id = $2 AND left_at IS NULL', [tripId, crew.id]);
+    if (!rows.length) throw AppError.forbidden('You are not on duty on this trip.');
   }
   const distance = pathDistance(await tripModel.path(tripId));
   await db.withTransaction(async (client) => {
@@ -100,6 +54,10 @@ async function endTrip(user, tripId, { byAdmin = false } = {}) {
     parking = await opsService.onTripEnded(done).catch((e) => { console.warn('[ops] trip end:', e.message); return null; });
   }
   done.parking = parking;
+  // Passengers' alerts for this trip end; family share links stop showing a live bus.
+  // eslint-disable-next-line global-require
+  await require('./passengerService').onTripEnded(done).catch((e) => console.warn('[passengers] trip end:', e.message));
+  await db.query('UPDATE trip_crew SET left_at = now() WHERE trip_id = $1 AND left_at IS NULL', [tripId]);
   const event = {
     tripId: Number(tripId), busId: Number(trip.bus_id), busNumber: trip.bus_number,
     startTime: done.start_time, endTime: done.end_time, durationSeconds: done.duration_seconds,
@@ -110,4 +68,4 @@ async function endTrip(user, tripId, { byAdmin = false } = {}) {
   return done;
 }
 
-module.exports = { startTrip, endTrip, pathDistance, driverForUser };
+module.exports = { endTrip, pathDistance, driverForUser };

@@ -5,14 +5,20 @@ import { ApiError, tokenStore } from "@/lib/api";
 import { authApi } from "@/services/busmate";
 import type { Role, User } from "@/types";
 
-/** Roles that may use this portal. TRANSPORT = transport team (tracking, alerts, logs, reports; no editing). */
+/** Roles that may use this portal. TRANSPORT = depot staff (tracking, alerts, logs, reports; no editing). */
 const PORTAL_ROLES: Role[] = ["ADMIN", "TRANSPORT"];
 export const canUsePortal = (role: Role | string | null | undefined) => PORTAL_ROLES.includes(role as Role);
 export const isAdminRole = (role: Role | string | null | undefined) => role === "ADMIN";
-/** "Admin" / "Transport team". */
+/** "Admin" / "Depot staff". */
 export function roleLabel(role: Role | string | null | undefined): string {
-  return role === "TRANSPORT" ? "Transport team" : role === "ADMIN" ? "Admin" : String(role ?? "");
+  return role === "TRANSPORT" ? "Depot staff" : role === "ADMIN" ? "Admin" : String(role ?? "");
 }
+
+/** Public pages (shared trip links) work without signing in and must never redirect to /login. */
+export function isPublicPath(pathname: string): boolean {
+  return pathname === "/share" || pathname.startsWith("/share/");
+}
+const onPublicPage = () => typeof window !== "undefined" && isPublicPath(window.location.pathname);
 
 interface AuthState {
   user: User | null;
@@ -35,13 +41,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(() => {
     tokenStore.clear();
     setUser(null);
-    router.replace("/login");
+    if (!onPublicPage()) router.replace("/login");
   }, [router]);
 
   useEffect(() => {
-    const onLogout = () => { setUser(null); router.replace("/login"); };
+    const onLogout = () => { setUser(null); if (!onPublicPage()) router.replace("/login"); };
     window.addEventListener("busmate:logout", onLogout);
-    if (!tokenStore.get()) { setReady(true); return () => window.removeEventListener("busmate:logout", onLogout); }
+    // Public pages need no account: skip the session check (an expired token must not bounce the visitor).
+    if (onPublicPage() || !tokenStore.get()) { setReady(true); return () => window.removeEventListener("busmate:logout", onLogout); }
     authApi.me()
       .then(({ user }) => {
         if (!canUsePortal(user.role)) { tokenStore.clear(); return; }
@@ -55,9 +62,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const login = useCallback(async (identifier: string, password: string) => {
     const { token, user } = await authApi.login(identifier, password);
     if (!canUsePortal(user.role)) {
-      throw new ApiError(403, "FORBIDDEN", user.role === "DRIVER" || user.role === "STUDENT"
-        ? "This is a driver / student account. Please use the BusMate mobile app. Only admins and the transport team can sign in here."
-        : "Only admins and the transport team can sign in here.");
+      throw new ApiError(403, "FORBIDDEN", user.role === "DRIVER" || user.role === "PASSENGER"
+        ? "This is a crew or passenger account. Please use the BusMate mobile app. Only admins and depot staff can sign in here."
+        : "Only admins and depot staff can sign in here.");
     }
     tokenStore.set(token);
     setUser(user);

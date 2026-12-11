@@ -13,14 +13,14 @@ export function Logo({ size = 36 }: { size?: number }) {
   );
 }
 
-/** Logo + "BUSMATE / SMART COLLEGE TRANSPORT" wordmark. */
+/** Logo + "BUSMATE / GOVERNMENT BUS TRACKING" wordmark. */
 export function Brand({ size = 36, inverted }: { size?: number; inverted?: boolean }) {
   return (
     <span className="flex items-center gap-2.5">
       <Logo size={size} />
       <span className="leading-none">
         <span className={`block text-[15px] font-extrabold tracking-[0.08em] ${inverted ? "text-white" : "text-[var(--text)]"}`}>BUSMATE</span>
-        <span className={`mt-1 block text-[9.5px] font-semibold uppercase tracking-[0.16em] ${inverted ? "text-amber-brand" : "text-muted"}`}>Smart College Transport</span>
+        <span className={`mt-1 block text-[9.5px] font-semibold uppercase tracking-[0.16em] ${inverted ? "text-amber-brand" : "text-muted"}`}>Government bus tracking</span>
       </span>
     </span>
   );

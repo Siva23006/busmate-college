@@ -2,10 +2,11 @@
 //
 //  Route change  : bus leaves the route line (> ROUTE_DEVIATION_M) -> logged with the road it took.
 //                  Morning: admin alert when it goes >= 2 km off route (setting). Evening: log only.
-//  Long stop     : bus has not moved for >= 10 min (setting), except at the college, its parking
+//  Long stop     : bus has not moved for >= 10 min (setting), except at either terminus, its depot parking
 //                  area, or before it has left its starting point.
-//  Late (morning): expected time at the next stop is >= 10 min (setting) after the route sheet time.
-//  Not started   : no trip 10 min after the route's morning / evening time.
+//  Late          : expected time at the next stop is >= 10 min (setting) after the timetable time
+//                  (scheduled departure + the stop's minutes from start).
+//  Not started   : no trip 10 min after a timetable departure.
 //  Location off  : driver turned GPS off / stopped the app, or the phone stopped sending.
 //  Parking       : after a trip the bus must reach its parking area; otherwise NOT_PARKED.
 const db = require('../config/db');
@@ -18,12 +19,12 @@ const settingsService = require('./settingsService');
 const TZ = () => env.APP_TIME_ZONE || 'Asia/Kolkata';
 
 // ---------------- settings ----------------
-const DEFAULTS = { lateAlertMinutes: 10, longStopMinutes: 10, offRouteAlertKm: 2, offRouteAlertEvening: false };
+const DEFAULTS = { lateAlertMinutes: 10, longStopMinutes: 10, offRouteAlertKm: 2, offRouteAlertBothWays: true };
 const KEYS = {
   lateAlertMinutes: 'late_alert_minutes',
   longStopMinutes: 'long_stop_minutes',
   offRouteAlertKm: 'off_route_alert_km',
-  offRouteAlertEvening: 'off_route_alert_evening',
+  offRouteAlertBothWays: 'off_route_alert_both_ways',
 };
 
 async function getSettings() {
@@ -73,7 +74,7 @@ function clock(date, tz = TZ()) {
 
 const mapLink = (lat, lng) => (lat != null && lng != null ? `https://maps.google.com/?q=${lat},${lng}` : null);
 const km = (m) => `${(m / 1000).toFixed(1)} km`;
-const dirWord = (d) => (d === 'FROM_COLLEGE' ? 'evening' : 'morning');
+const dirWord = (d) => (d === 'DOWN' ? 'down' : 'up');
 
 // ---------------- event log ----------------
 async function logEvent({
@@ -116,7 +117,7 @@ function pathLength(path) {
 
 const warn = (where) => (e) => console.warn(`[ops] ${where}:`, e.message);
 
-// Latest "late" figure per bus during a morning trip (for the Today board and live map).
+// Latest "late" figure per running bus (for the Today board and live map).
 const lateNow = new Map(); // busId -> { stopName, lateMinutes, scheduledAt, expectedAt, at }
 // Open "location off" event per bus.
 const locationOff = new Map(); // busId -> eventId
@@ -127,8 +128,8 @@ async function loadBusExtras(state, busId) {
   state.extrasAt = Date.now();
   const { rows } = await db.query(
     `SELECT b.parking_latitude, b.parking_longitude, b.parking_radius_m, u.name AS driver_name, d.phone AS driver_phone
-       FROM buses b LEFT JOIN drivers d ON d.id = b.driver_id LEFT JOIN users u ON u.id = d.user_id
-      WHERE b.id = $1`, [busId]);
+       FROM buses b LEFT JOIN drivers d ON d.id = COALESCE($2, b.driver_id) LEFT JOIN users u ON u.id = d.user_id
+      WHERE b.id = $1`, [busId, state.trip.driver_id || null]);
   const r = rows[0] || {};
   state.parking = r.parking_latitude != null
     ? { lat: Number(r.parking_latitude), lng: Number(r.parking_longitude), radius: Number(r.parking_radius_m) || 150 }
@@ -174,7 +175,7 @@ async function trackDeviation(ctx) {
   d.back = off < threshold * 0.66 ? d.back + 1 : 0;
 
   const limitM = settings.offRouteAlertKm * 1000;
-  const alertThisTrip = direction === 'TO_COLLEGE' || settings.offRouteAlertEvening;
+  const alertThisTrip = direction === 'UP' || settings.offRouteAlertBothWays;
   if (!d.alerted && alertThisTrip && d.maxOff >= limitM && !trip.is_simulation) {
     d.alerted = true;
     await alertService.raise({
@@ -220,11 +221,12 @@ async function trackLongStop(ctx) {
   const minutes = (now - st.since) / 60000;
   if (st.eventId || minutes < settings.longStopMinutes || !state.leftStart || trip.is_simulation) return;
 
-  // Never at the college or the bus's own parking area.
+  // Never at either terminus (buses wait there between trips) or the bus's own depot parking.
   if (geometry && geometry.stops.length) {
-    const college = direction === 'FROM_COLLEGE' ? geometry.stops[0] : geometry.stops[geometry.stops.length - 1];
-    const r = Math.max(Number(college.geofence_radius) || 100, 300);
-    if (haversine({ lat: Number(college.latitude), lng: Number(college.longitude) }, p) <= r) return;
+    for (const term of [geometry.stops[0], geometry.stops[geometry.stops.length - 1]]) {
+      const r = Math.max(Number(term.geofence_radius) || 100, 300);
+      if (haversine({ lat: Number(term.latitude), lng: Number(term.longitude) }, p) <= r) return;
+    }
   }
   if (state.parking && haversine(state.parking, p) <= state.parking.radius + 50) return;
 
@@ -246,15 +248,18 @@ async function trackLongStop(ctx) {
 
 async function trackLate(ctx) {
   const { state, trip, eta, geometry, direction, settings } = ctx;
-  if (direction !== 'TO_COLLEGE' || !eta || !geometry) return;
+  if (!eta || !geometry || !trip.scheduled_departure) return;
   const byId = new Map(geometry.stops.map((s) => [String(s.id), s]));
-  const day = dayIn();
+  // minutes_from_start is stored for the UP run; a DOWN run starts at the far end.
+  const total = Math.max(0, ...geometry.stops.map((s) => (s.minutes_from_start == null ? 0 : Number(s.minutes_from_start))));
+  const departure = new Date(trip.scheduled_departure).getTime();
   let found = null;
   for (const s of eta.stops) {
     if (s.passed) continue;
     const stop = byId.get(String(s.stopId));
-    if (!stop || !stop.estimated_time) continue;
-    const scheduled = zonedDateTime(day, stop.estimated_time);
+    if (!stop || stop.minutes_from_start == null) continue;
+    const offset = direction === 'DOWN' ? total - Number(stop.minutes_from_start) : Number(stop.minutes_from_start);
+    const scheduled = new Date(departure + offset * 60000);
     const expected = new Date(Date.now() + s.etaSeconds * 1000);
     const lateMinutes = Math.round((expected - scheduled) / 60000);
     if (Math.abs(lateMinutes) > 240) return; // wrong data (e.g. times for another day)
@@ -270,7 +275,7 @@ async function trackLate(ctx) {
   const level = Math.floor((found.lateMinutes - L) / 10) + 1; // alert at 10, 20, 30 ... min late
   if (level <= (state.lateLevel || 0)) return;
   state.lateLevel = level;
-  const text = `${trip.bus_number} is running about ${found.lateMinutes} min late: expected at ${found.stopName} ${clock(new Date(found.expectedAt))}, route sheet ${clock(new Date(found.scheduledAt))}.`;
+  const text = `${trip.bus_number} is running about ${found.lateMinutes} min late: expected at ${found.stopName} ${clock(new Date(found.expectedAt))}, timetable ${clock(new Date(found.scheduledAt))}.`;
   const details = { maxLateMinutes: found.lateMinutes, stopName: found.stopName, scheduledAt: found.scheduledAt, expectedAt: found.expectedAt };
   if (state.lateEventId) {
     await updateEvent(state.lateEventId, { message: text, details, alerted: true });
@@ -468,33 +473,34 @@ async function checkNotStarted(settings) {
   const day = dayIn();
   const now = Date.now();
   const { rows } = await db.query(
-    `SELECT b.id, b.bus_number, r.morning_time, r.evening_time, u.name AS driver_name, d.phone AS driver_phone
-       FROM buses b JOIN routes r ON r.id = b.route_id
-       LEFT JOIN drivers d ON d.id = b.driver_id LEFT JOIN users u ON u.id = d.user_id
-      WHERE b.driver_id IS NOT NULL AND b.status <> 'MAINTENANCE' AND r.active AND NOT b.is_demo`);
-  const dayStart = zonedDateTime(day, '00:00');
-  for (const b of rows) {
-    for (const [direction, time] of [['TO_COLLEGE', b.morning_time], ['FROM_COLLEGE', b.evening_time]]) {
-      if (!time) continue;
-      const key = `${day}:${b.id}:${direction}`;
-      if (notStartedDone.has(key)) continue;
-      const scheduled = zonedDateTime(day, time);
-      const lateBy = (now - scheduled.getTime()) / 60000;
-      if (lateBy < settings.lateAlertMinutes || lateBy > 180) continue;
-      const { rows: trips } = await db.query(
-        `SELECT 1 FROM trips WHERE bus_id = $1 AND direction = $2 AND start_time >= $3 LIMIT 1`, [b.id, direction, dayStart]);
-      const { rows: logged } = await db.query(
-        `SELECT 1 FROM trip_events WHERE bus_id = $1 AND type = 'NOT_STARTED' AND direction = $2 AND started_at >= $3 LIMIT 1`, [b.id, direction, dayStart]);
-      notStartedDone.add(key);
-      if (trips.length || logged.length) continue;
-      const message = `${b.bus_number} has not started the ${dirWord(direction)} trip (route time ${clock(scheduled)}).`;
-      const ev = await logEvent({ busId: b.id, type: 'NOT_STARTED', direction, message, details: { scheduledAt: scheduled.toISOString() } });
-      await alertService.raise({
-        busId: b.id, type: 'NOT_STARTED', severity: 'WARNING', throttle: false, eventId: ev.id,
-        message: `${message}${b.driver_name ? ` Driver: ${b.driver_name}${b.driver_phone ? ` (${b.driver_phone})` : ''}.` : ''}`,
-      });
-      await updateEvent(ev.id, { alerted: true });
-    }
+    `SELECT s.id, s.route_id, s.direction, s.departure_time, s.bus_id, r.route_name, r.route_number, b.bus_number
+       FROM route_schedules s JOIN routes r ON r.id = s.route_id
+       LEFT JOIN buses b ON b.id = s.bus_id
+      WHERE s.active AND r.active AND NOT r.is_demo AND (b.id IS NULL OR b.status <> 'MAINTENANCE')`);
+  for (const sc of rows) {
+    const key = `${day}:${sc.id}`;
+    if (notStartedDone.has(key)) continue;
+    const scheduled = zonedDateTime(day, sc.departure_time);
+    const lateBy = (now - scheduled.getTime()) / 60000;
+    if (lateBy < settings.lateAlertMinutes || lateBy > 180) continue;
+    // Started = a trip linked to this departure, or (for a bus-assigned departure) that bus started near the time.
+    const from = new Date(scheduled.getTime() - 90 * 60000);
+    const { rows: trips } = await db.query(
+      `SELECT 1 FROM trips WHERE (schedule_id = $1 OR (bus_id = $2 AND route_id = $3 AND direction = $4))
+          AND start_time >= $5 LIMIT 1`, [sc.id, sc.bus_id, sc.route_id, sc.direction, from]);
+    const { rows: logged } = await db.query(
+      `SELECT 1 FROM trip_events WHERE type = 'NOT_STARTED' AND (details->>'scheduleId') = $1 AND started_at >= $2 LIMIT 1`,
+      [String(sc.id), zonedDateTime(day, '00:00')]);
+    notStartedDone.add(key);
+    if (trips.length || logged.length) continue;
+    const routeLabel = sc.route_number ? `Route ${sc.route_number}` : sc.route_name;
+    const message = `${sc.bus_number || routeLabel}: the ${clock(scheduled)} ${dirWord(sc.direction)} departure${sc.bus_number ? ` (${routeLabel})` : ''} has not started.`;
+    const ev = await logEvent({
+      busId: sc.bus_id, type: 'NOT_STARTED', direction: sc.direction, message,
+      details: { scheduleId: String(sc.id), routeId: Number(sc.route_id), scheduledAt: scheduled.toISOString() },
+    });
+    await alertService.raise({ busId: sc.bus_id, type: 'NOT_STARTED', severity: 'WARNING', throttle: false, eventId: ev.id, message });
+    await updateEvent(ev.id, { alerted: true });
   }
   // Forget yesterday's keys.
   for (const k of notStartedDone) if (!k.startsWith(day)) notStartedDone.delete(k);

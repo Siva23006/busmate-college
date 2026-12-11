@@ -3,8 +3,8 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, BarChart3, Bell, Bus, ChevronDown, CircleUserRound, FileBarChart, GraduationCap, LayoutDashboard, LogOut, MapPin, Menu,
-  Navigation, Route as RouteIcon, Settings, UserRound, History, Crosshair, X, CalendarClock, ScrollText, Users,
+  AlertTriangle, Bell, Bus, ChevronDown, CircleUserRound, FileBarChart, LayoutDashboard, LogOut, MapPin, Menu,
+  Navigation, Route as RouteIcon, Settings, History, Crosshair, X, CalendarClock, ScrollText, Users, UsersRound, IdCard, PackageSearch, BarChart3,
 } from "lucide-react";
 import { Brand } from "./Logo";
 import { ThemeToggle } from "./ThemeToggle";
@@ -16,36 +16,36 @@ import { AlertNotifier, AlertPrefsMenu } from "./AlertNotifier";
 import { AdminOnlyCard } from "./ops";
 import { Credit, RouteDash, cn } from "./ui";
 
-/** adminOnly: hidden from the transport team (and the page shows "Only admins can open this page"). */
+/** adminOnly: hidden from depot staff (and the page shows "Only admins can open this page"). */
 type NavItem = SearchPage & { adminOnly?: boolean };
 const NAV_GROUPS: { title: string; items: NavItem[] }[] = [
-  { title: "Overview", items: [
+  { title: "Monitor", items: [
     { href: "/", label: "Dashboard", icon: LayoutDashboard, hint: "Today at a glance" },
-    { href: "/today", label: "Today", icon: CalendarClock, hint: "Every bus vs the route sheet: late, not started, running" },
-    { href: "/live", label: "Live Buses", icon: Navigation, hint: "All buses on one map" },
-    { href: "/track", label: "Track Bus", icon: Crosshair, hint: "Follow one bus and its day" },
+    { href: "/live", label: "Live map", icon: Navigation, hint: "All buses on one map" },
+    { href: "/today", label: "Today", icon: CalendarClock, hint: "Every departure vs the timetable" },
+    { href: "/alerts", label: "Alerts", icon: AlertTriangle, hint: "SOS, breakdown, overspeed, harsh driving, off route, late" },
+    { href: "/logs", label: "Trip logs", icon: ScrollText, hint: "Route changes, long stops, late, location off, parking" },
+    { href: "/reports", label: "Reports", icon: FileBarChart, hint: "Monthly, driver behaviour and crowd reports" },
+    { href: "/lost", label: "Lost & Found", icon: PackageSearch, hint: "Items passengers lost on a bus" },
   ] },
   { title: "Manage", items: [
-    { adminOnly: true, href: "/buses", label: "Buses", icon: Bus, hint: "Add buses, assign driver and route" },
-    { adminOnly: true, href: "/drivers", label: "Drivers", icon: UserRound, hint: "Driver accounts" },
-    { adminOnly: true, href: "/routes", label: "Routes", icon: RouteIcon, hint: "Routes, stops and run times" },
+    { adminOnly: true, href: "/buses", label: "Buses", icon: Bus, hint: "Buses, type, seats, depot and default route" },
+    { adminOnly: true, href: "/routes", label: "Routes & timetable", icon: RouteIcon, hint: "Routes, stops and departures" },
     { adminOnly: true, href: "/stops", label: "Stops", icon: MapPin, hint: "Every stop across routes" },
-    { adminOnly: true, href: "/students", label: "Students", icon: GraduationCap, hint: "Student accounts" },
-  ] },
-  { title: "Reports", items: [
-    { href: "/trips", label: "Trips", icon: History, hint: "Trip history and replay" },
-    { href: "/logs", label: "Trip logs", icon: ScrollText, hint: "Route changes, long stops, late, location off, parking" },
-    { href: "/alerts", label: "Alerts", icon: AlertTriangle, hint: "SOS, breakdown, overspeed, offline, off route, late, location off" },
-    { href: "/reports", label: "Reports", icon: FileBarChart, hint: "Monthly report: on-time, late starts, Excel / PDF" },
-    { href: "/analytics", label: "Analytics", icon: BarChart3, hint: "Trips and distance" },
-  ] },
-  { title: "System", items: [
-    { adminOnly: true, href: "/settings", label: "Settings", icon: Settings, hint: "Connection, transport rules, theme" },
-    { adminOnly: true, href: "/team", label: "Team", icon: Users, hint: "Admin and transport team accounts" },
+    { adminOnly: true, href: "/crew", label: "Crew", icon: IdCard, hint: "Drivers and conductors" },
+    { adminOnly: true, href: "/passengers", label: "Passengers", icon: UsersRound, hint: "Passenger accounts" },
+    { adminOnly: true, href: "/team", label: "Team", icon: Users, hint: "Admin and depot staff accounts" },
+    { adminOnly: true, href: "/settings", label: "Settings", icon: Settings, hint: "Connection, depot rules, theme" },
   ] },
 ];
+/** Reachable from search and links, not shown in the sidebar. */
+const EXTRA_PAGES: NavItem[] = [
+  { href: "/track", label: "Track bus", icon: Crosshair, hint: "Follow one bus and its day" },
+  { href: "/trips", label: "Trips", icon: History, hint: "Trip history and replay" },
+  { href: "/analytics", label: "Analytics", icon: BarChart3, hint: "Trips and distance" },
+];
 const PROFILE_PAGE: NavItem = { href: "/profile", label: "My profile", icon: CircleUserRound, hint: "Your name, email, phone and password" };
-const ALL_PAGES = [...NAV_GROUPS.flatMap((g) => g.items), PROFILE_PAGE];
+const ALL_PAGES = [...NAV_GROUPS.flatMap((g) => g.items), ...EXTRA_PAGES, PROFILE_PAGE];
 const ADMIN_ONLY_PREFIXES = NAV_GROUPS.flatMap((g) => g.items).filter((i) => i.adminOnly).map((i) => i.href);
 const isAdminOnlyPath = (pathname: string) => ADMIN_ONLY_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
 
@@ -71,7 +71,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const blocked = !isAdmin && isAdminOnlyPath(pathname);
   const [open, setOpen] = useState(false);
   const alerts = useOpenAlertCount(pathname);
-  const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
+  const isActive = (href: string) => (href === "/" ? pathname === "/"
+    : pathname.startsWith(href) || (href === "/live" && pathname.startsWith("/track")) || (href === "/logs" && pathname.startsWith("/trips")));
   const initials = (user?.name ?? "Admin").split(/\s+/).map((p) => p[0]).slice(0, 2).join("").toUpperCase();
 
   return (
@@ -155,7 +156,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <main key={pathname} className="anim-fade-in flex-1 px-4 py-5 lg:px-6">{blocked ? <AdminOnlyCard /> : children}</main>
         <footer className="no-print text-subtle flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] px-4 py-3 lg:px-6">
           <Credit />
-          <span className="text-[11px]">BusMate · Smart College Transport</span>
+          <span className="text-[11px]">BusMate · Government bus tracking</span>
         </footer>
       </div>
     </div>

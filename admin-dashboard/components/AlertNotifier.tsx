@@ -1,6 +1,6 @@
 "use client";
-// Real-time alerts on every portal page (admins and transport team): a toast in the top-right corner,
-// a short two-tone beep and, when allowed, a desktop notification. SOS is handled by SosAlarm.
+// Real-time alerts on every portal page (admins and depot staff): a toast in the top-right corner,
+// a short two-tone beep and, when allowed, a desktop notification. SOS (crew and passenger) is handled by SosAlarm.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, Bell, BellOff, BellRing, ExternalLink, Volume2, VolumeX, X } from "lucide-react";
@@ -129,7 +129,7 @@ export function AlertNotifier() {
 
   useSocketEvents({
     "admin:alert": (a: Alert) => {
-      if (!a || a.type === "SOS") return; // SosAlarm shows SOS
+      if (!a || a.type === "SOS" || a.type === "PASSENGER_SOS") return; // SosAlarm shows SOS
       setItems((prev) => [a, ...prev.filter((p) => p.id !== a.id)].slice(0, MAX));
       if (a.severity !== "CRITICAL") {
         if (timers.current[a.id]) clearTimeout(timers.current[a.id]);

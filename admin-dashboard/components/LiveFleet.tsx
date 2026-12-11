@@ -3,16 +3,17 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft, ArrowLeftRight, ChevronRight, Crosshair, Gauge, Maximize2, Minimize2, Radio, Signal, UserRound,
-  Route as RouteIcon, Clock, Timer, Navigation, SquareParking, MapPin,
+  Route as RouteIcon, Clock, Timer, Navigation, SquareParking, MapPin, Users, Flag,
 } from "lucide-react";
 import type { LiveBus } from "@/hooks/useLiveBuses";
 import type { Connection } from "@/hooks/useLiveBuses";
 import { routeApi } from "@/services/busmate";
 import type { Route } from "@/types";
 import { BusMarker, FitBounds, LastSeenMarker, MapView, PanTo, ParkingMarker, Polyline, StartMarker, StopMarker, routeLine, stopsForDirection, type LatLng } from "./MapView";
-import { BusFlags, lastSeenText, parkingInfo } from "./BusBadges";
+import { BusFlags, CrowdChip, SourceBadge, StaleBadge, lastSeenText, parkingInfo, staleMinutes } from "./BusBadges";
+import { CrewList, useBusLiveInfo } from "./BusLiveInfo";
 import { Badge, DemoBadge, EmptyState, LiveDot, Segmented, Skeleton, cn, stagger, type Tone } from "./ui";
-import { clock, etaMinutes, km, timeAgo, tripEnds, tripTitle } from "@/lib/format";
+import { clock, directionLabel, etaMinutes, km, routeLabel, timeAgo, tripEnds, tripTitle } from "@/lib/format";
 import { DriverMessageCard, useDriverMessage } from "./DriverMessageCard";
 
 const FRESH: Record<LiveBus["freshness"], { tone: Tone; label: string }> = {
@@ -40,12 +41,13 @@ export function fleetBucket(b: LiveBus): FleetBucket {
 
 /** Direction of the bus's running trip, or null when it is not on a trip. */
 export function tripDirection(b: LiveBus) {
-  return b.active_trip_id ? (b.live?.direction ?? b.active_trip_direction ?? "TO_COLLEGE") : null;
+  return b.active_trip_id ? (b.live?.direction ?? b.active_trip_direction ?? "UP") : null;
 }
 
-/** "Morning · Redhills → Dr. MGR University" for a running bus. */
+/** "UP · Redhills → Broadway" for a running bus. */
 export function runTitle(b: LiveBus): string {
-  return tripTitle(tripDirection(b), b.route_start, b.route_destination);
+  const d = tripDirection(b);
+  return `${directionLabel(d)} · ${tripTitle(d, b.route_start, b.route_destination)}`;
 }
 
 /** Where the selected bus started its trip (live message first, then the REST snapshot). */
@@ -80,7 +82,7 @@ export function groupParking(buses: LiveBus[]) {
 }
 type Filter = "all" | "running" | "stopped" | "offline";
 
-export function LiveFleet({ buses, loading, mapHeight = "h-[520px]", aside, title = "Live Bus Map", listTitle = "Active Buses" }: {
+export function LiveFleet({ buses, loading, mapHeight = "h-[520px]", aside, title = "Live map", listTitle = "Buses" }: {
   buses: LiveBus[]; loading: boolean; mapHeight?: string;
   /** Extra card under the bus list (e.g. Recent Alerts on the dashboard). */
   aside?: ReactNode; title?: string; listTitle?: string;
@@ -131,7 +133,7 @@ export function LiveFleet({ buses, loading, mapHeight = "h-[520px]", aside, titl
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [positioned.map((b) => b.id).join(","), positioned.length ? "" : [...toParking, ...lastSeen].map((b) => b.id).join(",")]);
   const line = useMemo(() => routeLine(route?.path, route?.stops), [route]);
-  // Stop numbers follow the running trip: reversed for an evening (FROM_COLLEGE) run.
+  // Stop numbers follow the running trip: reversed for a DOWN run.
   const direction = selected ? tripDirection(selected) : null;
   const mapStops = useMemo(() => stopsForDirection(route?.stops, direction), [route, direction]);
   const startPos = tripStart(selected);
@@ -195,7 +197,7 @@ export function LiveFleet({ buses, loading, mapHeight = "h-[520px]", aside, titl
             <div className="pointer-events-none absolute inset-x-0 bottom-4 flex justify-center">
               <span className="anim-fade-up rounded-full border border-[var(--border)] bg-[var(--surface)] px-3 py-1.5 text-xs font-medium shadow-[var(--shadow-md)]">
                 {filter === "all"
-                  ? (lastSeen.length || toParking.length ? "No bus is on a trip right now. Grey pins show where each bus was last seen." : "No bus is on a trip right now. Buses appear here when a driver presses START TRIP.")
+                  ? (lastSeen.length || toParking.length ? "No bus is on a trip right now. Grey pins show where each bus was last seen." : "No bus is on a trip right now. Buses appear here when the crew starts duty.")
                   : `No ${filter} buses right now.`}
               </span>
             </div>
@@ -214,7 +216,7 @@ export function LiveFleet({ buses, loading, mapHeight = "h-[520px]", aside, titl
               </div>
               <div key={filter} className="anim-fade-in min-h-0 flex-1 divide-y divide-[var(--border)] overflow-y-auto">
                 {loading && Array.from({ length: 4 }).map((_, i) => <div key={i} className="px-4 py-3"><Skeleton className="h-10" /></div>)}
-                {!loading && !buses.length && <EmptyState icon={Navigation} title="No buses yet" text="Add a bus on the Buses page, then assign a driver and route." />}
+                {!loading && !buses.length && <EmptyState icon={Navigation} title="No buses yet" text="Add a bus on the Buses page and give it a default route." />}
                 {!loading && !!buses.length && !sorted.length && <EmptyState icon={Navigation} title={`No ${filter} buses`} text="Choose “All” to see every bus." />}
                 {sorted.map((b) => <BusRow key={b.id} bus={b} onClick={() => setSelectedId(b.id)} />)}
               </div>
@@ -243,7 +245,8 @@ function BusRow({ bus: b, onClick }: { bus: LiveBus; onClick: () => void }) {
       </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold">{b.bus_number}{b.active_trip_is_simulation && <DemoBadge />}</div>
-        <div className="text-muted truncate text-xs">{b.active_trip_id ? (b.route_name ?? runTitle(b)) : (b.route_name ?? "No route")} · {b.driver_name ?? "No driver"}</div>
+        <div className="text-muted truncate text-xs">{b.route_number || b.route_name ? routeLabel(b.route_number, b.route_name) : "No route"}{b.active_trip_id ? ` · ${tripTitle(tripDirection(b), b.route_start, b.route_destination)}` : ""}</div>
+        {b.active_trip_id && b.crowd && <div className="mt-1"><CrowdChip compact level={b.crowd.level} onboard={b.crowd.onboard} seats={b.crowd.seats ?? b.seats} /></div>}
         <BusFlags className="mt-1 flex flex-wrap gap-1" lateMinutes={b.lateMinutes} lateStopName={b.lateStopName} offRoute={b.offRoute}
           parkingState={b.active_trip_id ? null : b.parking_state} />
         {!b.active_trip_id && hasPos(b) && !goingToParking(b) && <div className="text-subtle mt-0.5 text-[11px]">{lastSeenText(b.location_time)}</div>}
@@ -277,6 +280,8 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
   const f = FRESH[bus.freshness];
   const eta = bus.eta;
   const driverMsg = useDriverMessage(bus);
+  const extra = useBusLiveInfo(bus);
+  const stale = bus.active_trip_id ? staleMinutes(bus.location_time) : null;
   return (
     <div className="anim-fade-in flex h-full flex-col">
       <div className="border-b border-[var(--border)] px-4 py-3">
@@ -288,18 +293,28 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
         <div className="mt-2 flex flex-wrap gap-1.5">
           <Badge tone={m.tone}>{m.text}</Badge>
           {bus.active_trip_id && <Badge tone="blue">{runTitle(bus)}</Badge>}
+          {bus.active_trip_id && <CrowdChip level={extra.crowd?.level} onboard={extra.crowd?.onboard} seats={extra.seats} />}
+          {bus.active_trip_id && <SourceBadge source={bus.source} />}
+          {bus.active_trip_id && <StaleBadge minutes={stale} estimated={extra.estimated} />}
           {bus.active_trip_is_simulation && <DemoBadge />}
         </div>
         <BusFlags className="mt-1.5 flex flex-wrap gap-1.5" lateMinutes={bus.lateMinutes} lateStopName={bus.lateStopName} offRoute={bus.offRoute} parkingState={bus.parking_state} />
         {bus.lateMinutes != null && bus.lateMinutes >= 1 && bus.lateStopName && (
-          <p className="text-muted mt-1 text-[11px]">Behind the route sheet at {bus.lateStopName}</p>
+          <p className="text-muted mt-1 text-[11px]">Behind the timetable at {bus.lateStopName}</p>
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-4 py-2">
         <DriverMessageCard message={driverMsg} className="mb-2 mt-1" />
-        <Row icon={UserRound} label="Driver">{bus.driver_name ?? "-"}</Row>
-        <Row icon={RouteIcon} label="Route">{bus.route_name ?? "-"}</Row>
-        <Row icon={ArrowLeftRight} label="Run">{bus.active_trip_id ? `${ends.from} → ${ends.to}` : "-"}</Row>
+        <Row icon={RouteIcon} label="Route">{bus.route_number || bus.route_name ? routeLabel(bus.route_number, bus.route_name) : "-"}</Row>
+        <Row icon={ArrowLeftRight} label="Direction">{bus.active_trip_id ? `${directionLabel(tripDirection(bus))} · ${ends.from} → ${ends.to}` : "-"}</Row>
+        {bus.active_trip_id ? (
+          <div className="flex items-start gap-2.5 py-1.5 text-[13px]">
+            <UserRound className="text-subtle mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span className="text-muted w-28 shrink-0">Crew on duty</span>
+            <span className="min-w-0 flex-1 text-right font-medium"><CrewList crew={extra.crew} fallback={bus.driver_name} /></span>
+          </div>
+        ) : <Row icon={UserRound} label="Crew">{bus.driver_name ?? "-"}</Row>}
+        {bus.active_trip_id && <Row icon={Users} label="On board">{extra.crowd?.onboard != null ? `${extra.crowd.onboard}${extra.seats ? ` of ${extra.seats} seats` : ""}` : "-"}</Row>}
         <Row icon={Gauge} label="Speed">{bus.speed != null ? `${Math.round(bus.speed * 3.6)} km/h` : "-"}</Row>
         <Row icon={Crosshair} label="GPS accuracy">{bus.accuracy != null ? `±${Math.round(bus.accuracy)} m` : "-"}{bus.live?.accuracyLevel ? ` · ${bus.live.accuracyLevel}` : ""}</Row>
         <Row icon={Radio} label="Last update">{timeAgo(bus.location_time)}</Row>
@@ -307,10 +322,11 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
         {(!bus.active_trip_id || bus.freshness === "OFFLINE") && hasPos(bus) && (
           <Row icon={MapPin} label="Last seen">{lastSeenText(bus.location_time).replace(/^Last seen /, "")}</Row>
         )}
-        <Row icon={SquareParking} label="Parking">
+        <Row icon={SquareParking} label="Depot parking">
           {hasParking(bus) ? `${bus.parking_name || "Parking area"}${parkingInfo(bus.parking_state) ? ` · ${parkingInfo(bus.parking_state)!.label}` : ""}` : "Not set"}
         </Row>
         {bus.active_trip_id && <Row icon={Crosshair} label="Started from">{startAddress ?? (hasStart ? "Green START pin" : "Waiting for GPS")}</Row>}
+        {eta?.destination && <Row icon={Flag} label={`ETA ${ends.to}`}>{clock(eta.destination.expectedAt)} ({etaMinutes(eta.destination.etaSeconds)})</Row>}
         {eta?.nextStop && (
           <div className="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-amber-950 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100">
             <div className="text-[11px] font-semibold uppercase tracking-wider opacity-80">Next stop · estimated arrival</div>
@@ -341,7 +357,7 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
             <p className="text-subtle mt-2 text-[11px]">Estimated, not guaranteed. Updates with every GPS point.</p>
           </div>
         )}
-        {!bus.active_trip_id && <p className="text-muted mt-4 text-[13px]">This bus has no active trip. {route ? `${route.stops?.length ?? 0} stops on ${route.route_name}.` : ""}</p>}
+        {!bus.active_trip_id && <p className="text-muted mt-4 text-[13px]">This bus has no active trip. {route ? `${route.stops?.length ?? 0} stops on ${routeLabel(route.route_number, route.route_name)}.` : ""}</p>}
         {bus.active_trip_id && !eta && <p className="text-muted mt-4 flex items-center gap-2 text-[13px]"><Signal className="h-4 w-4" /> Waiting for the next GPS update…</p>}
       </div>
     </div>

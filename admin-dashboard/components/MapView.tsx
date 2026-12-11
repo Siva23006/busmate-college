@@ -186,7 +186,7 @@ export function PinMarker({ position }: { position: LatLng }) {
 }
 
 /**
- * Green START pin: where the driver actually started the trip (first good GPS fix).
+ * Green START pin: where the crew actually started the trip (first good GPS fix).
  * Also looks up the place name (Google Geocoding) and reports it with onAddress.
  */
 export function StartMarker({ position, label = "START", onAddress }: { position: LatLng; label?: string; onAddress?: (address: string | null) => void }) {
@@ -221,12 +221,12 @@ export function StartMarker({ position, label = "START", onAddress }: { position
 }
 
 /**
- * Stops in the order the bus visits them. They are stored in TO_COLLEGE order, so a
- * FROM_COLLEGE trip gets them reversed and renumbered (1 = the college, where it starts).
+ * Stops in the order the bus visits them. They are stored in UP order (start terminus first), so a
+ * DOWN trip gets them reversed and renumbered (1 = the destination terminus, where it starts).
  */
 export function stopsForDirection(stops: Stop[] | undefined, direction: string | null | undefined): Stop[] {
   const ordered = [...(stops ?? [])].sort((a, b) => a.stop_order - b.stop_order);
-  if (direction !== "FROM_COLLEGE") return ordered;
+  if (direction !== "DOWN") return ordered;
   return ordered.reverse().map((s, i) => ({ ...s, stop_order: i + 1 }));
 }
 
@@ -284,7 +284,7 @@ export function LastSeenMarker({ position, label, note, selected, onClick }:
 
 type DragEvent = { latLng: { lat(): number; lng(): number } | null };
 
-/** Numbered marker that can be dragged (route sheet import). */
+/** Numbered marker that can be dragged (stop list import). */
 export function NumberedMarker({ position, n, label, selected, warn, onClick, onMove }:
   { position: LatLng; n: number; label?: string; selected?: boolean; warn?: boolean; onClick?: () => void; onMove?: (p: LatLng) => void }) {
   return (

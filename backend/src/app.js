@@ -20,7 +20,7 @@ app.use(express.json({ limit: '1mb' }));
 app.use(morgan(env.isProd ? 'combined' : 'dev'));
 app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 600, standardHeaders: true, legacyHeaders: false }));
 
-app.get('/', (_req, res) => res.json({ name: 'BusMate College API', docs: '/api/health' }));
+app.get('/', (_req, res) => res.json({ name: 'BusMate API (government buses)', docs: '/api/health' }));
 app.use('/api', routes);
 
 app.use(notFound);

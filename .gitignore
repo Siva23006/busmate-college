@@ -27,3 +27,6 @@ build/
 Thumbs.db
 firebase-service-account*.json
 *.log
+push-log.txt
+flutter-log.txt
+*.cmd

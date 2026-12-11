@@ -22,7 +22,7 @@ export function LogMap({ detail, className }: { detail: OpsEventDetail; classNam
 
   const stops: Stop[] = useMemo(() => [...(route?.stops ?? [])].sort((a, b) => a.order - b.order).map((s) => ({
     id: s.id, route_id: route?.id ?? 0, stop_name: s.name, latitude: s.latitude, longitude: s.longitude,
-    stop_order: s.order, geofence_radius: 0, estimated_time: null,
+    stop_order: s.order, geofence_radius: 0, estimated_time: null, minutes_from_start: null,
   })), [route]);
 
   const planned: LatLng[] = useMemo(() => {

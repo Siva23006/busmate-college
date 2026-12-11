@@ -1,20 +1,19 @@
 // Socket.IO: authenticated with the same JWT as the REST API.
 //
+// The crew app sends its location over HTTPS (POST /tracking/location or /tracking/batch), which
+// works from a background service and survives patchy mobile networks. Sockets are for watching.
+//
 // Client -> server
-//   driver:startTrip      { busId, direction? }        (DRIVER)   ack { ok, trip } | { ok:false, error }
-//                         direction: TO_COLLEGE (default) | FROM_COLLEGE
-//   driver:locationUpdate { busId, tripId, latitude, longitude, accuracy, speed, heading, timestamp }  (DRIVER)
-//   driver:endTrip        { tripId }                   (DRIVER)
 //   bus:subscribe         { busId }                    (any role) joins room bus:<id>, ack { ok, location, eta }
 //   bus:unsubscribe       { busId }
 // Server -> client
-//   bus:location, bus:status, trip:started, trip:completed, notification:new, admin:alert, bus:updated
+//   bus:location, bus:status, bus:crowd, bus:message, trip:started, trip:completed,
+//   notification:new, admin:alert, admin:sos, ops:event, bus:parking, lost:new
 const { Server } = require('socket.io');
 const env = require('../config/env');
 const { verifyToken } = require('../middleware/auth');
 const v = require('../validators');
 const realtime = require('../services/realtime');
-const tripService = require('../services/tripService');
 const trackingService = require('../services/trackingService');
 const locationModel = require('../models/locationModel');
 const AppError = require('../utils/AppError');
@@ -70,30 +69,13 @@ function initSockets(httpServer) {
     socket.on('bus:subscribe', handler(socket, { schema: v.chooseBus }, async ({ busId }) => {
       socket.join(`bus:${busId}`);
       const live = await locationModel.getLive(busId);
-      return { location: live, eta: trackingService.getLatestEta(busId) };
+      return { location: live, eta: trackingService.getPassengerEta(busId, live && live.received_at) };
     }));
     socket.on('bus:unsubscribe', handler(socket, { schema: v.chooseBus }, async ({ busId }) => {
       socket.leave(`bus:${busId}`);
       return {};
     }));
 
-    socket.on('driver:startTrip', handler(socket, { role: ['DRIVER'], schema: v.tripStart }, async ({ busId, direction }) => {
-      const result = await tripService.startTrip(user, busId, { direction });
-      socket.join(`bus:${busId}`);
-      return result;
-    }));
-    let lastLocationAt = 0;
-    socket.on('driver:locationUpdate', handler(socket, { role: ['DRIVER'], schema: v.location }, async (data) => {
-      // Flood guard: at most one point per second (by GPS time, so a backlog sent
-      // quickly after reconnecting is still accepted).
-      const t = typeof data.timestamp === 'number' ? data.timestamp : Date.parse(data.timestamp) || Date.now();
-      if (Math.abs(t - lastLocationAt) < 1000) return { accepted: false, throttled: true };
-      lastLocationAt = t;
-      return trackingService.processLocation(user, data);
-    }));
-    socket.on('driver:endTrip', handler(socket, { role: ['DRIVER'], schema: v.tripEnd }, async ({ tripId }) => ({
-      trip: await tripService.endTrip(user, tripId),
-    })));
   });
 
   return io;

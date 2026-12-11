@@ -1,5 +1,4 @@
-// Driver SOS + delay messages, bulk student upload, monthly report, own profile.
-const bcrypt = require('bcryptjs');
+// Crew SOS + delay / breakdown messages, monthly report, own profile.
 const db = require('../config/db');
 const env = require('../config/env');
 const AppError = require('../utils/AppError');
@@ -9,17 +8,18 @@ const alertService = require('../services/alertService');
 const notificationService = require('../services/notificationService');
 const realtime = require('../services/realtime');
 const fbAuth = require('../services/firebaseAuthService');
-const studentModel = require('../models/studentModel');
+const passengerService = require('../services/passengerService');
 const userModel = require('../models/userModel');
 const authController = require('./authController');
 
 const mapLink = (lat, lng) => (lat != null && lng != null ? `https://maps.google.com/?q=${lat},${lng}` : null);
 
-/** The driver's running trip on this bus (or null). */
+/** The running trip this crew member is on duty on (optionally on this bus), or null. */
 async function activeTripFor(driver, busId) {
   const { rows } = await db.query(
     `SELECT t.*, b.bus_number FROM trips t JOIN buses b ON b.id = t.bus_id
-      WHERE t.status = 'ACTIVE' AND t.driver_id = $1 ${busId ? 'AND t.bus_id = $2' : ''}
+       JOIN trip_crew tc ON tc.trip_id = t.id AND tc.crew_id = $1 AND tc.left_at IS NULL
+      WHERE t.status = 'ACTIVE' ${busId ? 'AND t.bus_id = $2' : ''}
       ORDER BY t.start_time DESC LIMIT 1`,
     busId ? [driver.id, busId] : [driver.id],
   );
@@ -37,8 +37,8 @@ async function sos(req, res) {
   const { busId, latitude, longitude, note } = req.valid.body;
   const trip = await activeTripFor(driver, busId);
   const bus = trip ? { id: trip.bus_id, bus_number: trip.bus_number }
-    : (await db.query('SELECT id, bus_number FROM buses WHERE driver_id = $1 ORDER BY id LIMIT 1', [driver.id])).rows[0];
-  if (!bus) throw AppError.badRequest('No bus is assigned to you.');
+    : busId ? (await db.query('SELECT id, bus_number FROM buses WHERE id = $1', [busId])).rows[0] : null;
+  if (!bus) throw AppError.badRequest('Start duty on your bus first, so the depot knows which bus needs help.');
   const pos = latitude != null ? { latitude, longitude } : await lastPosition(bus.id);
   const link = pos ? mapLink(pos.latitude, pos.longitude) : null;
   const text = `SOS from ${driver.name} on ${bus.bus_number}${note ? `: ${note}` : ''}.${link ? ` Location: ${link}` : ''}`;
@@ -71,7 +71,7 @@ async function delay(req, res) {
   const driver = await tripService.driverForUser(req.user);
   const { busId, kind, minutes, note } = req.valid.body;
   const trip = await activeTripFor(driver, busId);
-  if (!trip) throw AppError.badRequest('Start the trip first to send a message to students.');
+  if (!trip) throw AppError.badRequest('Start duty first to send a message to passengers.');
   const head = KIND_TEXT[kind] || KIND_TEXT.OTHER;
   const text = `${head}${minutes ? ` · about ${minutes} min late` : ''}${note ? ` · ${note}` : ''}`;
   const pos = await lastPosition(trip.bus_id);
@@ -92,14 +92,16 @@ async function delay(req, res) {
       throttle: false,
     }).catch(() => {});
   }
-  if (!trip.is_simulation) {
+  {
+    // Every passenger waiting for or riding this bus (only DEMO passengers for a DEMO trip).
     const state = await tripState.load(trip.id);
-    const students = state ? await tripState.students(state) : await studentModel.listForBus(trip.bus_id, trip.route_id);
-    notificationService.notify(students, {
+    const all = state ? await tripState.watchers(state) : await passengerService.watchersForBus(trip.bus_id);
+    const watchers = trip.is_simulation ? all.filter((r) => r.is_demo) : all;
+    notificationService.notify(watchers, {
       title: `${trip.bus_number}: ${head}`, message: text, type: 'DELAY', data: { busId: trip.bus_id },
     }).catch((e) => console.warn('[notify] delay:', e.message));
   }
-  res.json({ ok: true, message: 'Sent to students.' });
+  res.json({ ok: true, message: 'Sent to passengers.' });
 }
 
 /** Latest driver messages for a bus's running trip (student app banner, admin). */
@@ -115,50 +117,6 @@ async function busMessages(req, res) {
   res.json({ messages: rows });
 }
 
-// ---------------- Bulk student upload ----------------
-async function bulkStudents(req, res) {
-  const rows = req.valid.body.students;
-  const { rows: buses } = await db.query('SELECT id, bus_number, route_id FROM buses');
-  const busByNumber = new Map(buses.map((b) => [b.bus_number.trim().toLowerCase(), b]));
-  const results = [];
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    try {
-      let bus = null;
-      if (r.bus_number) {
-        bus = busByNumber.get(r.bus_number.trim().toLowerCase());
-        if (!bus) throw AppError.badRequest(`Bus "${r.bus_number}" not found.`);
-      }
-      let stopId = null;
-      if (r.stop_name) {
-        if (!bus || !bus.route_id) throw AppError.badRequest('A stop needs a bus with a route.');
-        const { rows: st } = await db.query(
-          'SELECT id FROM stops WHERE route_id = $1 AND lower(stop_name) = lower($2) LIMIT 1', [bus.route_id, r.stop_name.trim()]);
-        if (!st[0]) throw AppError.badRequest(`Stop "${r.stop_name}" is not on ${bus.bus_number}'s route.`);
-        stopId = st[0].id;
-      }
-      const password_hash = await bcrypt.hash(r.password, 12);
-      const data = {
-        name: r.name, email: r.email || null, phone: r.phone || null, student_id: r.student_id,
-        department: r.department || null, year: r.year ?? null,
-        assigned_bus_id: bus ? bus.id : null, assigned_route_id: bus ? bus.route_id : null, assigned_stop_id: stopId,
-      };
-      const userId = await db.withTransaction(async (client) => {
-        const user = await userModel.create({ ...data, role: 'STUDENT', password_hash }, client);
-        await studentModel.create(user.id, data, client);
-        return user.id;
-      });
-      fbAuth.syncAfterAdminSave(userId, r.password).catch(() => {});
-      results.push({ row: i + 1, studentId: r.student_id, ok: true });
-    } catch (err) {
-      const message = err instanceof AppError ? err.message
-        : err.code === '23505' ? 'Student ID or email already exists.' : 'Could not add this row.';
-      results.push({ row: i + 1, studentId: r.student_id, ok: false, error: message });
-    }
-  }
-  res.json({ added: results.filter((x) => x.ok).length, failed: results.filter((x) => !x.ok).length, results });
-}
-
 // ---------------- Monthly report ----------------
 async function monthlyReport(req, res) {
   const month = req.valid.query.month; // YYYY-MM
@@ -166,17 +124,16 @@ async function monthlyReport(req, res) {
   const tz = env.APP_TIME_ZONE || 'Asia/Kolkata';
   const { rows } = await db.query(
     `WITH t AS (
-       SELECT t.*, r.morning_time, r.evening_time,
-              (t.start_time AT TIME ZONE $2)::time AS start_local,
-              CASE WHEN t.direction = 'FROM_COLLEGE' THEN r.evening_time ELSE r.morning_time END AS sched
-         FROM trips t LEFT JOIN routes r ON r.id = t.route_id
+       SELECT t.*,
+              (SELECT COALESCE(sum(k.passengers), 0) FROM tickets k WHERE k.trip_id = t.id)::int AS passengers
+         FROM trips t
         WHERE t.trip_date >= $1::date AND t.trip_date < ($1::date + INTERVAL '1 month') AND NOT t.is_simulation
      ), a AS (
        SELECT bus_id,
               count(*) FILTER (WHERE type = 'OVERSPEED')::int AS overspeed,
               count(*) FILTER (WHERE type = 'BUS_OFFLINE')::int AS offline,
               count(*) FILTER (WHERE type = 'ROUTE_DEVIATION')::int AS off_route,
-              count(*) FILTER (WHERE type IN ('SOS', 'BREAKDOWN'))::int AS emergencies
+              count(*) FILTER (WHERE type IN ('SOS', 'BREAKDOWN', 'PASSENGER_SOS'))::int AS emergencies
          FROM alerts
         WHERE (created_at AT TIME ZONE $2)::date >= $1::date
           AND (created_at AT TIME ZONE $2)::date < ($1::date + INTERVAL '1 month')
@@ -204,12 +161,14 @@ async function monthlyReport(req, res) {
      SELECT b.id AS bus_id, b.bus_number,
             count(t.id)::int AS trips,
             count(t.id) FILTER (WHERE t.status = 'COMPLETED')::int AS completed,
-            count(t.id) FILTER (WHERE t.direction = 'TO_COLLEGE')::int AS morning_trips,
-            count(t.id) FILTER (WHERE t.direction = 'FROM_COLLEGE')::int AS evening_trips,
+            count(t.id) FILTER (WHERE t.direction = 'UP')::int AS up_trips,
+            count(t.id) FILTER (WHERE t.direction = 'DOWN')::int AS down_trips,
+            COALESCE(sum(t.passengers), 0)::int AS passengers,
+            COALESCE(max(t.peak_onboard), 0)::int AS peak_onboard,
             round(COALESCE(sum(t.distance_meters), 0)::numeric / 1000, 1)::float AS distance_km,
             round(avg(EXTRACT(EPOCH FROM (t.end_time - t.start_time)) / 60) FILTER (WHERE t.end_time IS NOT NULL))::int AS avg_minutes,
-            count(t.id) FILTER (WHERE t.sched IS NOT NULL)::int AS scheduled,
-            count(t.id) FILTER (WHERE t.sched IS NOT NULL AND t.start_local > t.sched + INTERVAL '5 minutes')::int AS late_starts,
+            count(t.id) FILTER (WHERE t.scheduled_departure IS NOT NULL)::int AS scheduled,
+            count(t.id) FILTER (WHERE t.scheduled_departure IS NOT NULL AND t.start_time > t.scheduled_departure + INTERVAL '5 minutes')::int AS late_starts,
             COALESCE(max(a.overspeed), 0)::int AS overspeed,
             COALESCE(max(a.offline), 0)::int AS offline,
             COALESCE(max(a.off_route), 0)::int AS off_route,
@@ -238,6 +197,7 @@ async function monthlyReport(req, res) {
   const scheduled = sum('scheduled');
   const totals = {
     trips: sum('trips'), completed: sum('completed'), distance_km: Math.round(sum('distance_km') * 10) / 10,
+    up_trips: sum('up_trips'), down_trips: sum('down_trips'), passengers: sum('passengers'),
     late_starts: sum('late_starts'), overspeed: sum('overspeed'), offline: sum('offline'),
     off_route: sum('off_route'), emergencies: sum('emergencies'), delay_messages: sum('delay_messages'),
     route_changes: sum('route_changes'), long_stops: sum('long_stops'), late_trips: sum('late_trips'),
@@ -262,4 +222,4 @@ async function updateMe(req, res) {
   res.json({ user: await authController.profileFor(user) });
 }
 
-module.exports = { sos, delay, busMessages, bulkStudents, monthlyReport, getMe, updateMe };
+module.exports = { sos, delay, busMessages, monthlyReport, getMe, updateMe, activeTripFor };

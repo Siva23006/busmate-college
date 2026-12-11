@@ -1,5 +1,5 @@
 // Caches route geometry (polyline + stop positions) so ETA does not hit the DB for
-// the route on every GPS point. One entry per route + direction (a FROM_COLLEGE trip
+// the route on every GPS point. One entry per route + direction (a DOWN trip
 // uses the reversed stops and path). Invalidated whenever a route or its stops change.
 const routeModel = require('../models/routeModel');
 const { DIRECTIONS, buildRouteGeometry } = require('./etaEngine');
@@ -7,7 +7,7 @@ const { DIRECTIONS, buildRouteGeometry } = require('./etaEngine');
 const cache = new Map();
 const keyOf = (routeId, direction) => `${routeId}:${direction}`;
 
-async function get(routeId, direction = 'TO_COLLEGE') {
+async function get(routeId, direction = 'UP') {
   if (!routeId) return null;
   const key = keyOf(routeId, direction);
   if (cache.has(key)) return cache.get(key);

@@ -17,7 +17,7 @@ const schema = z.object({
   GPS_POOR_ACCURACY_M: z.coerce.number().positive().default(100),
   ETA_DEFAULT_SPEED_KMH: z.coerce.number().positive().default(25),
   ETA_STOP_DWELL_SECONDS: z.coerce.number().nonnegative().default(30),
-  BUS_OFFLINE_AFTER_SECONDS: z.coerce.number().positive().default(60),
+  BUS_OFFLINE_AFTER_SECONDS: z.coerce.number().positive().default(180), // crew app batches points in low network
   OVERSPEED_KMH: z.coerce.number().positive().default(60),
   ROUTE_DEVIATION_M: z.coerce.number().positive().default(300),
   APPROACHING_MINUTES: z.coerce.number().positive().default(5),

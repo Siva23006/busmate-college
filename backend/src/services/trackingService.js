@@ -1,6 +1,10 @@
-// Handles every GPS point from a driver (REST or Socket.IO), following spec section 30:
-// validate user -> validate trip -> validate coords -> check accuracy -> store latest ->
-// store history -> ETA -> geofence -> broadcast -> notifications.
+// Handles every GPS point of a running bus:
+// validate sender -> validate trip -> check accuracy -> pick location source -> store latest ->
+// store history -> ETA -> geofence -> crowd -> broadcast -> notifications.
+//
+// Location sources, best first: CREW (driver / conductor phone), POS (ticket machine position,
+// sent with tickets), PASSENGER (phones of passengers on board, used only when the crew phone
+// and ticket machine have been silent for SOURCE_FRESH_MS).
 const db = require('../config/db');
 const env = require('../config/env');
 const AppError = require('../utils/AppError');
@@ -15,6 +19,11 @@ const alertService = require('./alertService');
 const settingsService = require('./settingsService');
 const notificationService = require('./notificationService');
 const opsService = require('./opsService');
+const crowdService = require('./crowdService');
+const passengerService = require('./passengerService');
+
+const SOURCE_RANK = { CREW: 3, POS: 2, PASSENGER: 1 };
+const SOURCE_FRESH_MS = 45_000;
 
 const latestEta = new Map(); // busId -> last computed ETA (served by GET /api/buses/:id/eta)
 
@@ -40,29 +49,44 @@ async function markStopEvent(tripId, stopId, column) {
 /**
  * @param user     { id, role } from JWT
  * @param payload  validated location payload
+ * @param opts     { source: CREW | POS | PASSENGER } (PASSENGER senders are checked by the caller)
  */
-async function processLocation(user, payload) {
-  // 1-2. Validate user and active trip
+async function processLocation(user, payload, { source = 'CREW' } = {}) {
+  // 1-2. Validate sender and active trip
   const state = await tripState.load(payload.tripId);
   if (!state) throw AppError.badRequest('No active trip. Start a trip first.');
   const { trip } = state;
   if (String(trip.bus_id) !== String(payload.busId)) throw AppError.badRequest('Bus does not match this trip.');
-  if (state.driverUserId !== String(user.id)) throw AppError.forbidden('This is not your trip.');
+  if (source !== 'PASSENGER' && !state.crewUserIds.has(String(user.id))) {
+    // Crew list may have changed since this trip was loaded (someone joined): check again once.
+    await tripState.refreshCrew(trip.id);
+    if (!state.crewUserIds.has(String(user.id))) throw AppError.forbidden('You are not on duty on this trip.');
+  }
 
-  // 3-4. Coordinates were validated by zod; classify accuracy
-  const level = accuracyLevel(payload.accuracy, env.GPS_POOR_ACCURACY_M);
+  // 3-4. Coordinates were validated by zod; classify accuracy (passenger phones must be precise)
+  const level = accuracyLevel(payload.accuracy, source === 'PASSENGER' ? 40 : env.GPS_POOR_ACCURACY_M);
   const reliable = level !== 'POOR';
   const timestamp = parseTimestamp(payload.timestamp);
   const loc = {
     busId: trip.bus_id, tripId: trip.id,
     latitude: payload.latitude, longitude: payload.longitude,
     accuracy: payload.accuracy ?? null, speed: payload.speed ?? null, heading: payload.heading ?? null,
-    timestamp, isSimulation: trip.is_simulation,
+    timestamp, isSimulation: trip.is_simulation, source,
   };
+
+  // A backup source is only used while every better source is silent.
+  const now = Date.now();
+  const better = Object.entries(state.lastSourceAt)
+    .some(([src, at]) => SOURCE_RANK[src] > SOURCE_RANK[source] && now - at < SOURCE_FRESH_MS);
+  if (better) {
+    await locationModel.insertHistory(loc, false);
+    return { accepted: true, used: false, reason: 'BETTER_SOURCE_ACTIVE' };
+  }
 
   // 6. History (every point, flagged if unreliable). 5 (live) only for reliable, in-order points.
   await locationModel.insertHistory(loc, reliable);
   const outOfOrder = timestamp.getTime() < state.lastTimestamp;
+  if (reliable) state.lastSourceAt[source] = now;
 
   state.gpsOffSignalled = false;
   if (state.offline) {
@@ -94,20 +118,22 @@ async function processLocation(user, payload) {
   }
 
   const position = { lat: loc.latitude, lng: loc.longitude };
-  const direction = trip.direction || 'TO_COLLEGE';
-  // Stops and road line in travel order: reversed for a FROM_COLLEGE trip.
+  const direction = trip.direction || 'UP';
+  // Stops and road line in travel order: reversed for a DOWN trip.
   const geometry = await geometryCache.get(trip.route_id, direction);
   let eta = null;
   let stopEvent = null;
-  const recipients = trip.is_simulation ? [] : await tripState.students(state); // DEMO trips never notify students
+  // DEMO / SIMULATION trips only ever notify DEMO passengers (never real people).
+  const watchers = await tripState.watchers(state);
+  const recipients = trip.is_simulation ? watchers.filter((r) => r.is_demo) : watchers;
 
   if (geometry) {
     // 8. Geofence
     const fence = evaluateGeofence(geometry.stops, position, state.insideStopId);
     state.insideStopId = fence.insideStopId;
     const lastStop = geometry.stops[geometry.stops.length - 1];
-    // The college is the route's last stored stop: where a FROM_COLLEGE trip begins.
-    const collegeStop = direction === 'FROM_COLLEGE' ? geometry.stops[0] : lastStop;
+    // geometry.stops are in travel order: first = starting terminus of this trip.
+    const firstStop = geometry.stops[0];
     if (fence.exited) {
       await markStopEvent(trip.id, fence.exited.id, 'departed_at');
       stopEvent = { status: 'DEPARTED', stop: fence.exited };
@@ -118,13 +144,11 @@ async function processLocation(user, payload) {
       stopEvent = { status: 'AT_STOP', stop: fence.entered };
       const enteredId = String(fence.entered.id);
       if (enteredId === String(lastStop.id) && geometry.stops.length > 1) {
-        // End of the run: the college in the morning, the last stop in the evening.
-        notifyQuietly(recipients, direction === 'FROM_COLLEGE'
-          ? { title: `${trip.bus_number} finished`, message: `Bus has reached the last stop (${fence.entered.stop_name}).`, type: 'REACHED_LAST_STOP', data: { busId: trip.bus_id, stopId: fence.entered.id } }
-          : { title: `${trip.bus_number} arrived`, message: 'Bus has reached the college.', type: 'REACHED_COLLEGE', data: { busId: trip.bus_id } });
-      } else if (enteredId !== String(collegeStop.id)) {
-        // (An evening bus waiting at the college sends nothing here: "Bus has left the college" goes out at trip start.)
-        const atStop = recipients.filter((r) => String(r.assigned_stop_id) === String(fence.entered.id));
+        // End of the run: the terminus.
+        notifyQuietly(recipients, { title: `${trip.bus_number} reached ${fence.entered.stop_name}`, message: `Bus has reached the last stop (${fence.entered.stop_name}).`, type: 'REACHED_LAST_STOP', data: { busId: trip.bus_id, stopId: fence.entered.id } });
+      } else if (enteredId !== String(firstStop.id)) {
+        // (Waiting at the starting terminus sends nothing: "Bus started" goes out at duty start.)
+        const atStop = recipients.filter((r) => r.mode !== 'ONBOARD' && String(r.assigned_stop_id) === String(fence.entered.id));
         notifyQuietly(atStop, { title: `${trip.bus_number} is here`, message: `Bus has reached your stop (${fence.entered.stop_name}).`, type: 'REACHED_STOP', data: { busId: trip.bus_id, stopId: fence.entered.id } });
       }
     }
@@ -144,10 +168,43 @@ async function processLocation(user, payload) {
 
     // Route changes, long stops and late running are handled by opsService (below).
 
+    // Crowd: tickets ending at a stop the bus has now passed leave the bus.
+    if (!state.crowdPassed) state.crowdPassed = new Set();
+    const newlyPassed = eta.stops.filter((x) => x.passed && !state.crowdPassed.has(String(x.stopId))).map((x) => String(x.stopId));
+    if (fence.entered && !state.crowdPassed.has(String(fence.entered.id)) && !newlyPassed.includes(String(fence.entered.id))) newlyPassed.push(String(fence.entered.id));
+    if (newlyPassed.length) {
+      newlyPassed.forEach((id) => state.crowdPassed.add(id));
+      await crowdService.onStopsPassed(trip, newlyPassed, state).catch((e) => console.warn('[crowd]', e.message));
+    }
+
+    // Stop alarm: passengers on board are woken N km (their choice, default 2) before their stop.
+    const alarmDue = [];
+    for (const r of recipients) {
+      if (!r.destination_stop_id || r.alarm_fired_at || state.notified.has(`alarm:${r.watch_id}`)) continue;
+      const boardedPassed = r.assigned_stop_id == null || state.crowdPassed.has(String(r.assigned_stop_id));
+      if (r.mode !== 'ONBOARD' && !boardedPassed) continue;
+      const dest = eta.stops.find((x) => String(x.stopId) === String(r.destination_stop_id));
+      if (!dest || dest.passed) continue;
+      if (dest.remainingMeters <= Number(r.alert_km || 2) * 1000) alarmDue.push({ r, dest });
+    }
+    if (alarmDue.length) {
+      alarmDue.forEach(({ r }) => { state.notified.add(`alarm:${r.watch_id}`); r.alarm_fired_at = new Date(); });
+      await passengerService.markAlarmFired(alarmDue.map(({ r }) => r.watch_id));
+      for (const { r, dest } of alarmDue) {
+        const km = (dest.remainingMeters / 1000).toFixed(1);
+        notifyQuietly([r], {
+          title: `⏰ Your stop is coming: ${dest.stopName}`,
+          message: `${trip.bus_number} is about ${km} km (${Math.max(1, Math.round(dest.etaSeconds / 60))} min) from ${dest.stopName}. Get ready to get down.`,
+          type: 'STOP_ALERT',
+          data: { busId: trip.bus_id, stopId: dest.stopId },
+        });
+      }
+    }
+
     // 10. Approaching notifications (once per stop per trip)
     for (const s of eta.stops) {
       if (s.passed) continue;
-      const waiting = recipients.filter((r) => String(r.assigned_stop_id) === String(s.stopId));
+      const waiting = recipients.filter((r) => r.mode !== 'ONBOARD' && String(r.assigned_stop_id) === String(s.stopId));
       if (!waiting.length) continue;
       // "Bus is coming" alert: each student picks how many minutes before (default 10).
       // A key per (stop, minutes) so a 15-min student and a 5-min student both get theirs once.
@@ -188,17 +245,32 @@ async function processLocation(user, payload) {
     state.speedLimit = await settingsService.speedLimitFor(rows[0] && rows[0].speed_limit_kmh);
   }
   const limit = state.speedLimit || env.OVERSPEED_KMH;
-  if (speedKmh != null && speedKmh > limit) {
+  if (speedKmh != null && speedKmh > limit && source === 'CREW') {
     alertService.raise({
       busId: trip.bus_id, tripId: trip.id, type: 'OVERSPEED', severity: 'CRITICAL',
+      latitude: loc.latitude, longitude: loc.longitude,
       message: `${trip.bus_number}: overspeed ${Math.round(speedKmh)} km/h (limit ${limit} km/h).`,
     }).catch(() => {});
+    // Driver behaviour report: one overspeed event per minute at most.
+    if (!state.lastOverspeedEventAt || now - state.lastOverspeedEventAt > 60_000) {
+      state.lastOverspeedEventAt = now;
+      db.query(
+        `INSERT INTO driving_events (trip_id, bus_id, crew_id, type, value, speed_kmh, latitude, longitude, at)
+         VALUES ($1,$2,$3,'OVERSPEED',$4,$4,$5,$6,$7)`,
+        [trip.id, trip.bus_id, trip.driver_id, Math.round(speedKmh), loc.latitude, loc.longitude, timestamp],
+      ).catch((e) => console.warn('[driving]', e.message));
+    }
   }
 
   state.lastReliable = { latitude: loc.latitude, longitude: loc.longitude, timestamp: timestamp.toISOString() };
 
   // Transport rules: route change log + 2 km alert (morning), long stop, late vs route sheet.
   const late = await opsService.onPoint({ state, trip, loc, eta, geometry, direction });
+
+  if (!state.crowdLoaded) {
+    state.crowdLoaded = true;
+    state.crowd = await crowdService.current(trip.id).catch(() => null);
+  }
 
   // 9. Broadcast
   const message = {
@@ -223,6 +295,10 @@ async function processLocation(user, payload) {
     lateMinutes: late ? late.lateMinutes : null,
     lateStopName: late ? late.stopName : null,
     offRoute: !!(state.dev && state.dev.active),
+    // Where this point came from: CREW phone, POS ticket machine or a PASSENGER phone (backup).
+    source,
+    estimated: false,
+    crowd: state.crowd || null,
     eta,
   };
   realtime.toBusAndAdmins(trip.bus_id, 'bus:location', message);
@@ -235,7 +311,8 @@ async function processLocation(user, payload) {
 
   return {
     accepted: true, reliable: true, accuracyLevel: level,
-    speedLimitKmh: limit, // the driver app turns the speed red above this
+    speedLimitKmh: limit, // the crew app turns the speed red above this
+    crowd: state.crowd ? { onboard: state.crowd.onboard, level: state.crowd.level } : null,
     // Small ETA summary for the driver app's trip screen.
     eta: eta && {
       nextStop: eta.nextStop,
@@ -250,4 +327,41 @@ function getLatestEta(busId) {
   return latestEta.get(String(busId)) || null;
 }
 
-module.exports = { processLocation, getLatestEta };
+/**
+ * ETA as passengers should see it. In low network areas the crew phone may be silent for a while:
+ * then the last ETA is counted down by the time passed (the bus keeps moving) and marked estimated.
+ */
+function getPassengerEta(busId, lastSeenAt) {
+  const eta = latestEta.get(String(busId));
+  if (!eta) return null;
+  const seen = lastSeenAt ? new Date(lastSeenAt).getTime() : Date.now();
+  const staleSeconds = Math.max(0, Math.round((Date.now() - seen) / 1000));
+  if (staleSeconds < 60) return { ...eta, estimated: false, staleSeconds };
+  if (staleSeconds > 20 * 60) return { ...eta, estimated: true, staleSeconds, unreliable: true };
+  const shift = (x) => x && { ...x, etaSeconds: Math.max(0, x.etaSeconds - staleSeconds) };
+  return {
+    ...eta,
+    estimated: true,
+    staleSeconds,
+    nextStop: shift(eta.nextStop),
+    destination: shift(eta.destination),
+    stops: eta.stops.map((x) => (x.passed ? x : shift(x))),
+  };
+}
+
+/**
+ * Low network: the crew app stores points while offline and sends them in one request
+ * when the signal returns. Points are processed oldest first; the last answer is returned.
+ */
+async function processBatch(user, { busId, tripId, points }, { source = 'CREW' } = {}) {
+  const sorted = [...points].sort((a, b) => (Number(a.timestamp) || Date.parse(a.timestamp) || 0) - (Number(b.timestamp) || Date.parse(b.timestamp) || 0));
+  let last = null;
+  let used = 0;
+  for (const p of sorted) {
+    last = await processLocation(user, { ...p, busId, tripId }, { source });
+    if (last.accepted && last.used !== false) used += 1;
+  }
+  return { ...(last || { accepted: false }), received: points.length, used };
+}
+
+module.exports = { processLocation, processBatch, getLatestEta, getPassengerEta };

@@ -7,10 +7,12 @@ async function findForLogin(identifier) {
   const { rows } = await db.query(
     `SELECT u.* FROM users u
        LEFT JOIN drivers d  ON d.user_id = u.id
-       LEFT JOIN students s ON s.user_id = u.id
-      WHERE lower(u.email) = lower($1) OR lower(d.employee_id) = lower($1) OR lower(s.student_id) = lower($1)
+      WHERE lower(u.email) = lower($1) OR lower(d.employee_id) = lower($1)
+         -- Passengers may also log in with their 10-digit mobile number.
+         OR (u.role = 'PASSENGER' AND length($2) = 10 AND right(regexp_replace(COALESCE(u.phone, ''), '\\D', '', 'g'), 10) = $2)
+      ORDER BY (lower(u.email) = lower($1)) DESC NULLS LAST
       LIMIT 1`,
-    [identifier],
+    [identifier, String(identifier).replace(/\D/g, '').slice(-10)],
   );
   return rows[0] || null;
 }

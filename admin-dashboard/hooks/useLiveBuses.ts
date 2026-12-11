@@ -5,14 +5,14 @@ import { io, type Socket } from "socket.io-client";
 import { API_URL, DELAYED_AFTER_MS, OFFLINE_AFTER_MS } from "@/lib/config";
 import { tokenStore } from "@/lib/api";
 import { busApi } from "@/services/busmate";
-import type { Alert, Bus, BusMessageEvent, BusStatusEvent, DriverMessage, Eta, LiveLocation, ParkingState } from "@/types";
+import type { Alert, Bus, BusMessageEvent, BusStatusEvent, Crowd, DriverMessage, Eta, LiveLocation, LocationSource, ParkingState, TripCrewEvent } from "@/types";
 
 export type Connection = "connecting" | "online" | "offline";
 export type Freshness = "LIVE" | "DELAYED" | "OFFLINE" | "IDLE";
 
-/** "bus:location" with the route-sheet fields the server adds. */
+/** "bus:location" with the timetable fields the server adds. */
 export type LiveLocationEx = LiveLocation & {
-  /** Morning only: + minutes behind the route sheet at the next timed stop. */
+  /** + minutes behind the timetable at the next timed stop. */
   lateMinutes?: number | null;
   lateStopName?: string | null;
   /** Currently off the planned route. */
@@ -38,14 +38,20 @@ export interface LiveBus extends Bus {
   lastEvent: BusStatusEvent | null;
   freshness: Freshness;
   isMoving: boolean;
-  /** Latest driver message received live (bus:message) for the running trip. */
+  /** Latest crew message received live (bus:message) for the running trip. */
   message: DriverMessage | null;
-  /** Running morning trip: minutes behind the route sheet (null = on time / unknown). */
+  /** Running trip: minutes behind the timetable (null = on time / unknown). */
   lateMinutes: number | null;
   lateStopName: string | null;
   offRoute: boolean;
   /** Distance to its parking area from the last bus:parking event (m). */
   parkingDistanceM: number | null;
+  /** Crowd of the running trip (bus:crowd / bus:location), null until known. */
+  crowd: Crowd | null;
+  /** Who sent the latest position. */
+  source: LocationSource | null;
+  /** Bumped when a crew member joins or leaves the running trip (trip:crew). */
+  crewVersion: number;
 }
 
 function freshnessOf(bus: Bus, live: LiveLocation | null, now: number): Freshness {
@@ -67,6 +73,8 @@ export function useLiveBuses(onAlert?: (a: Alert) => void) {
   const [events, setEvents] = useState<Record<number, StatusEventEx>>({});
   const [messages, setMessages] = useState<Record<number, BusMessageEvent>>({});
   const [parking, setParking] = useState<Record<number, BusParkingEvent>>({});
+  const [crowds, setCrowds] = useState<Record<number, Crowd>>({});
+  const [crewVersions, setCrewVersions] = useState<Record<number, number>>({});
   /** Last position of a bus whose trip just ended (kept until REST catches up). */
   const [lastPos, setLastPos] = useState<Record<number, LastPos>>({});
   const [connection, setConnection] = useState<Connection>("connecting");
@@ -97,7 +105,21 @@ export function useLiveBuses(onAlert?: (a: Alert) => void) {
     socket.on("connect", () => { setConnection("online"); refresh(); });
     socket.on("disconnect", () => setConnection("offline"));
     socket.on("connect_error", () => setConnection("offline"));
-    socket.on("bus:location", (loc: LiveLocationEx) => setLive((prev) => ({ ...prev, [loc.busId]: loc })));
+    socket.on("bus:location", (loc: LiveLocationEx) => {
+      setLive((prev) => ({ ...prev, [loc.busId]: loc }));
+      if (loc.crowd) {
+        const c = loc.crowd;
+        setCrowds((prev) => ({ ...prev, [loc.busId]: { ...prev[loc.busId], ...c, tripId: c.tripId ?? loc.tripId } }));
+      }
+    });
+    socket.on("bus:crowd", (c: Crowd) => {
+      if (c?.busId == null) return;
+      setCrowds((prev) => ({ ...prev, [c.busId!]: { ...prev[c.busId!], ...c } }));
+    });
+    socket.on("trip:crew", (ev: TripCrewEvent) => {
+      if (ev?.busId == null) return;
+      setCrewVersions((prev) => ({ ...prev, [ev.busId]: (prev[ev.busId] ?? 0) + 1 }));
+    });
     socket.on("bus:status", (ev: StatusEventEx) => {
       setEvents((prev) => ({ ...prev, [ev.busId]: ev }));
       if (["ACTIVE", "INACTIVE", "OFFLINE"].includes(ev.status)) {
@@ -137,6 +159,8 @@ export function useLiveBuses(onAlert?: (a: Alert) => void) {
     }
     const pkNewer = pk && tms(pk.at) >= tms(b.parking_state_at);
     const ev = events[b.id];
+    const cr = crowds[b.id];
+    const crowd = cr && b.active_trip_id && (cr.tripId == null || cr.tripId === b.active_trip_id) ? cr : null;
     // An OFFLINE status tells when the phone last sent a point.
     if (!l && ev?.status === "OFFLINE" && ev.lastSeen && !locationTime) locationTime = ev.lastSeen;
 
@@ -160,8 +184,11 @@ export function useLiveBuses(onAlert?: (a: Alert) => void) {
       lateStopName: l?.lateStopName ?? null,
       offRoute: !!l?.offRoute,
       parkingDistanceM: pkNewer ? pk.distanceM : null,
+      crowd,
+      source: l?.source ?? b.location_source ?? null,
+      crewVersion: crewVersions[b.id] ?? 0,
     };
-  }), [buses, live, events, messages, parking, lastPos, now]);
+  }), [buses, live, events, messages, parking, lastPos, crowds, crewVersions, now]);
 
-  return { buses: merged, connection, loading, error, refresh };
+  return { buses: merged, connection, loading, error, refresh, now };
 }

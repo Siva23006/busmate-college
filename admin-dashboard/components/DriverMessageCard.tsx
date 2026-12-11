@@ -1,5 +1,5 @@
 "use client";
-// Latest message the driver sent for the running trip ("Heavy traffic · about 10 min late").
+// Latest message the crew sent for the running trip ("Heavy traffic · about 10 min late").
 // Loaded from GET /buses/:id/messages when a bus is picked, then kept fresh by the bus:message socket event.
 import { useEffect, useState } from "react";
 import { MessageSquare, Wrench } from "lucide-react";
@@ -9,7 +9,7 @@ import { timeAgo } from "@/lib/format";
 import type { DriverMessage } from "@/types";
 import { cn } from "./ui";
 
-/** Newest driver message for this bus's running trip (REST snapshot or live event, whichever is newer). */
+/** Newest crew message for this bus's running trip (REST snapshot or live event, whichever is newer). */
 export function useDriverMessage(bus: LiveBus | null): DriverMessage | null {
   const busId = bus?.id ?? null;
   const tripId = bus?.active_trip_id ?? null;
@@ -44,7 +44,7 @@ export function DriverMessageCard({ message, className }: { message: DriverMessa
         : "border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-100", className)}>
       <Icon className="mt-0.5 h-4 w-4 shrink-0" />
       <div className="min-w-0 flex-1">
-        <span className="font-semibold">Driver:</span> {message.message}
+        <span className="font-semibold">Crew:</span> {message.message}
         <span className="opacity-70"> · {timeAgo(message.created_at)}</span>
       </div>
     </div>

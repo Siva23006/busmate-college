@@ -38,7 +38,7 @@ export default function TripDetailPage() {
   const points = useMemo(() => (path.data?.points ?? []).filter((p) => p.is_reliable), [path.data]);
   const driven = useMemo(() => points.map((p) => ({ lat: p.latitude, lng: p.longitude })), [points]);
   const planned = useMemo(() => routeLine(route.data?.path, route.data?.stops), [route.data]);
-  // Stop numbers follow this trip's direction (reversed for an evening run).
+  // Stop numbers follow this trip's direction (reversed for a DOWN run).
   const mapStops = useMemo(() => stopsForDirection(route.data?.stops, detail.data?.trip.direction), [route.data, detail.data?.trip.direction]);
 
   useEffect(() => {
@@ -67,7 +67,7 @@ export default function TripDetailPage() {
     .sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime());
 
   async function endTrip() {
-    if (!confirm("Force-end this trip? Use only if the driver cannot end it from the app.")) return;
+    if (!confirm("Force-end this trip? Use only if the crew cannot end it from the app.")) return;
     try { await tripApi.end(trip.id); detail.reload(); } catch (err) { alert(errorMessage(err)); }
   }
 
@@ -76,8 +76,8 @@ export default function TripDetailPage() {
   return (
     <>
       <Link href="/trips" className="text-muted mb-2 inline-flex items-center gap-1 text-xs font-medium hover:text-[var(--text)]"><ArrowLeft className="h-3.5 w-3.5" /> All trips</Link>
-      <PageHeader title={`${trip.bus_number} · ${trip.trip_date}`} subtitle={`${trip.route_name ?? "No route"} · ${tripTitle(trip.direction, trip.route_start, trip.route_destination)} · ${trip.driver_name ?? "Unknown driver"}. Press play to replay the drive.`}
-        actions={<>{trip.is_simulation && <DemoBadge />}<Badge tone={trip.direction === "FROM_COLLEGE" ? "violet" : "amber"}>{trip.direction === "FROM_COLLEGE" ? "Evening run" : "Morning run"}</Badge>
+      <PageHeader title={`${trip.bus_number ?? "Trip"} · ${trip.trip_date}`} subtitle={`${trip.route_name ?? "No route"} · ${tripTitle(trip.direction, trip.route_start, trip.route_destination)} · ${trip.driver_name ?? "Crew unknown"}. Press play to replay the trip.`}
+        actions={<>{trip.is_simulation && <DemoBadge />}<Badge tone={trip.direction === "DOWN" ? "violet" : "blue"}>{trip.direction === "DOWN" ? "DOWN" : "UP"}</Badge>
           <Badge tone={live ? "green" : "blue"} dot pulse={live}>{live ? "Live" : trip.status.charAt(0) + trip.status.slice(1).toLowerCase()}</Badge>
           {live && <Button variant="danger" onClick={endTrip}><Square className="h-3.5 w-3.5" /> End trip</Button>}</>} />
 
@@ -96,7 +96,7 @@ export default function TripDetailPage() {
               <Polyline path={planned} color="#94a3b8" weight={4} dashed />
               <Polyline path={driven} color="#F5B301" weight={5} />
               {mapStops.map((s) => <StopMarker key={s.id} stop={s} />)}
-              {current && <BusMarker position={{ lat: current.latitude, lng: current.longitude }} label={trip.bus_number} heading={null} freshness="LIVE"
+              {current && <BusMarker position={{ lat: current.latitude, lng: current.longitude }} label={trip.bus_number ?? trip.route_name ?? "Bus"} heading={null} freshness="LIVE"
                 speedKmh={current.speed != null ? Math.round(current.speed * 3.6) : null} selected demo={trip.is_simulation} />}
             </MapView>
           </div>
@@ -125,7 +125,7 @@ export default function TripDetailPage() {
           <div key={tab} className="anim-fade-in min-h-0 flex-1 overflow-y-auto p-4">
             {tab === "overview" && (
               <dl className="space-y-2.5 text-[13px]">
-                {[["Direction", tripTitle(trip.direction, trip.route_start, trip.route_destination)], ["Driver", trip.driver_name ?? "-"], ["Route", trip.route_name ?? "-"],
+                {[["Direction", tripTitle(trip.direction, trip.route_start, trip.route_destination)], ["Crew", trip.driver_name ?? "-"], ["Route", trip.route_name ?? "-"],
                   ["Start", dateTime(trip.start_time)], ["End", dateTime(trip.end_time)], ["Duration", duration(trip.duration_seconds)],
                   ["Distance", km(trip.distance_meters)], ["Stops reached", trip.stops_reached != null ? `${trip.stops_reached} of ${trip.stops_total ?? "-"}` : "-"], ["GPS points", String(path.data?.points.length ?? "-")]].map(([k, v]) => (
                   <div key={k} className="flex justify-between gap-3 border-b border-dashed border-[var(--border)] pb-2 last:border-0"><dt className="text-muted">{k}</dt><dd className="text-right font-medium">{v}</dd></div>
@@ -189,7 +189,7 @@ export default function TripDetailPage() {
           </div>
           <div className="text-subtle flex items-center gap-1.5 border-t border-[var(--border)] px-4 py-2 text-[11px]">
             {tab === "timeline" ? <PlayCircle className="h-3.5 w-3.5" /> : <MapPin className="h-3.5 w-3.5" />}
-            {tab === "timeline" ? "Times are recorded by the driver's phone GPS." : "Stops follow the order the bus visits them on this run."}
+            {tab === "timeline" ? "Times are recorded from the crew phone GPS." : "Stops follow the order the bus visits them on this run."}
           </div>
         </Card>
       </div>

@@ -11,8 +11,8 @@ import { Badge, Button, Card, DemoBadge, EmptyState, ErrorBox, Input, PageHeader
 const STATUS_TONE: Record<Trip["status"], Tone> = { ACTIVE: "green", COMPLETED: "blue", SCHEDULED: "slate", CANCELLED: "red" };
 
 function exportCsv(trips: Trip[]) {
-  const head = ["Trip ID", "Date", "Bus", "Driver", "Route", "Direction", "Start", "End", "Duration (min)", "Distance (km)", "Status", "Simulation"];
-  const rows = trips.map((t) => [t.id, t.trip_date, t.bus_number, t.driver_name ?? "", t.route_name ?? "", tripTitle(t.direction, t.route_start, t.route_destination), t.start_time ?? "", t.end_time ?? "",
+  const head = ["Trip ID", "Date", "Bus", "Crew", "Route", "Direction", "Start", "End", "Duration (min)", "Distance (km)", "Status", "Simulation"];
+  const rows = trips.map((t) => [t.id, t.trip_date, t.bus_number ?? "", t.driver_name ?? "", t.route_name ?? "", `${t.direction} ${tripTitle(t.direction, t.route_start, t.route_destination)}`, t.start_time ?? "", t.end_time ?? "",
     t.duration_seconds != null ? Math.round(t.duration_seconds / 60) : "", t.distance_meters != null ? (t.distance_meters / 1000).toFixed(2) : "", t.status, t.is_simulation ? "DEMO" : ""]);
   const csv = [head, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
@@ -28,7 +28,7 @@ export default function TripsPage() {
 
   return (
     <>
-      <PageHeader title="Trips" subtitle="Every trip a driver has run. Filter by day, bus or status, open a trip to replay it on the map, or export a CSV report."
+      <PageHeader title="Trips" subtitle="Every trip run by the crew. Filter by day, bus or status, open a trip to replay it, or export a CSV."
         actions={<Button variant="secondary" disabled={!trips.data?.length} onClick={() => trips.data && exportCsv(trips.data)}><Download className="h-4 w-4" /> Export report</Button>} />
       {trips.error && <div className="mb-4"><ErrorBox message={trips.error} onRetry={trips.reload} /></div>}
       <Card>
@@ -41,15 +41,15 @@ export default function TripsPage() {
             <option value="">All statuses</option>{["ACTIVE", "COMPLETED", "SCHEDULED", "CANCELLED"].map((s) => <option key={s} value={s}>{s.charAt(0) + s.slice(1).toLowerCase()}</option>)}
           </Select>
         </Toolbar>
-        {trips.loading ? <TableSkeleton /> : !trips.data?.length ? <EmptyState icon={History} title="No trips found" text={(filters.date || filters.busId || filters.status) ? "No trip matches these filters. Clear them to see all trips." : "Trips appear here once a driver presses START TRIP in the Driver app."} /> : (
-          <Table head={["Date", "Bus", "Driver", "Route", "Direction", "Start", "End", "Duration", "Distance", "Status", ""]}>
+        {trips.loading ? <TableSkeleton /> : !trips.data?.length ? <EmptyState icon={History} title="No trips found" text={(filters.date || filters.busId || filters.status) ? "No trip matches these filters. Clear them to see all trips." : "Trips appear here once the crew starts duty in the crew app."} /> : (
+          <Table head={["Date", "Bus", "Crew", "Route", "Direction", "Start", "End", "Duration", "Distance", "Status", ""]}>
             {trips.data.map((t) => (
               <tr key={t.id} className="hover:bg-[var(--surface-2)]">
                 <Td>{t.trip_date}</Td>
-                <Td className="font-semibold">{t.bus_number}</Td>
+                <Td className="font-semibold">{t.bus_number ?? "-"}</Td>
                 <Td>{t.driver_name ?? "-"}</Td>
                 <Td>{t.route_name ?? "-"}</Td>
-                <Td>{tripTitle(t.direction, t.route_start, t.route_destination)}</Td>
+                <Td><span className="flex items-center gap-1.5"><Badge tone={t.direction === "DOWN" ? "violet" : "blue"}>{t.direction}</Badge>{tripTitle(t.direction, t.route_start, t.route_destination)}</span></Td>
                 <Td>{clock(t.start_time)}</Td>
                 <Td>{clock(t.end_time)}</Td>
                 <Td>{duration(t.duration_seconds)}</Td>
