@@ -342,7 +342,7 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
                     icon: Icons.group_add_rounded,
                     color: BrandColors.green,
                     title: 'Driver already on duty',
-                    text: 'This bus is running${bus?.driverName != null ? ' with ${bus?.driverName}' : ''}. You will join its trip.',
+                    text: 'This bus is running${bus.driverName != null ? ' with ${bus.driverName}' : ''}. You will join its trip.',
                   )
                 else ...[
                   // ---------------- 2. Direction ----------------

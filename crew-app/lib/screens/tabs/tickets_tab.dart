@@ -331,7 +331,7 @@ class _TicketsTabState extends State<TicketsTab> {
                           foregroundColor: Colors.white,
                           textStyle: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, letterSpacing: 1.4),
                         ),
-                        onPressed: from == null || to == null || _issuing ? null : () => _issue(from!, to!),
+                        onPressed: from == null || to == null || _issuing ? null : () => _issue(from, to!),
                         icon: _issuing
                             ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.6, color: Colors.white))
                             : const Icon(Icons.confirmation_number_rounded, size: 26),

@@ -8,7 +8,7 @@ class AppConfig {
   static const String productionApiUrl = 'https://busmate-api.onrender.com';
   static const String apiUrl = String.fromEnvironment('API_URL', defaultValue: productionApiUrl);
 
-  /// Public web page that shows a shared trip (admin portal, no login): <shareBaseUrl>/share/<token>.
+  /// Public web page that shows a shared trip (admin portal, no login): `<shareBaseUrl>/share/<token>`.
   /// Override with --dart-define=SHARE_URL=https://your-portal.example.com
   static const String productionShareUrl = 'https://busmate-college.vercel.app';
   static const String shareBaseUrl = String.fromEnvironment('SHARE_URL', defaultValue: productionShareUrl);

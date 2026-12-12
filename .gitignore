@@ -30,3 +30,6 @@ firebase-service-account*.json
 push-log.txt
 flutter-log.txt
 *.cmd
+build-log.txt
+APK/
+save-log.txt

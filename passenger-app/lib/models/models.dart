@@ -5,7 +5,7 @@ int? asInt(dynamic v) => v == null ? null : (v is num ? v.toInt() : int.tryParse
 double? asDouble(dynamic v) => v == null ? null : (v is num ? v.toDouble() : double.tryParse(v.toString()));
 DateTime? asDate(dynamic v) => v == null ? null : DateTime.tryParse(v.toString())?.toLocal();
 Map<String, dynamic>? asMap(dynamic v) => v is Map ? Map<String, dynamic>.from(v) : null;
-String? asString(dynamic v) => v == null ? null : v.toString();
+String? asString(dynamic v) => v?.toString();
 
 /// Trip direction. A route's stops are stored in UP order (start terminus -> end terminus);
 /// a DOWN trip visits them in reverse.

@@ -84,11 +84,11 @@ class TripMapState extends State<TripMap> {
   }
 
   @override
-  void didUpdateWidget(TripMap old) {
-    super.didUpdateWidget(old);
+  void didUpdateWidget(TripMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
     final p = widget.position;
     // Camera moves only when a new fix arrives (never on a timer).
-    if (_follow && p != null && p != old.position) _map?.animateCamera(CameraUpdate.newLatLngZoom(p, _followZoom));
+    if (_follow && p != null && p != oldWidget.position) _map?.animateCamera(CameraUpdate.newLatLngZoom(p, _followZoom));
   }
 
   /// Centre on the bus again and keep following it.
