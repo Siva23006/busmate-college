@@ -323,6 +323,7 @@ export interface OpsSettings {
   offRouteAlertKm: number;
   /** Off-route alerts for UP and DOWN trips (off = only logged on DOWN). */
   offRouteAlertBothWays: boolean;
+  notStartedAlerts?: boolean;
 }
 
 export interface TeamMember {

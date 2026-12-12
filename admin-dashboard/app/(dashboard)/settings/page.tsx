@@ -57,10 +57,10 @@ export default function SettingsPage() {
   );
 }
 
-type RuleForm = { lateAlertMinutes: string; longStopMinutes: string; offRouteAlertKm: string; offRouteAlertBothWays: boolean };
+type RuleForm = { lateAlertMinutes: string; longStopMinutes: string; offRouteAlertKm: string; offRouteAlertBothWays: boolean; notStartedAlerts: boolean };
 const toForm = (o: OpsSettings): RuleForm => ({
   lateAlertMinutes: String(o.lateAlertMinutes), longStopMinutes: String(o.longStopMinutes),
-  offRouteAlertKm: String(o.offRouteAlertKm), offRouteAlertBothWays: o.offRouteAlertBothWays,
+  offRouteAlertKm: String(o.offRouteAlertKm), offRouteAlertBothWays: o.offRouteAlertBothWays, notStartedAlerts: !!o.notStartedAlerts,
 });
 
 /** Thresholds for the depot alerts (GET/PUT /ops/settings). */
@@ -86,7 +86,7 @@ function TransportRulesCard() {
     if (!Number.isFinite(offKm) || offKm < 0.5 || offKm > 20) { setError("Off-route alert: a distance from 0.5 to 20 km."); return; }
     setBusy(true); setError(null); setSaved(false);
     try {
-      const next = await opsApi.saveSettings({ lateAlertMinutes: late, longStopMinutes: stop, offRouteAlertKm: offKm, offRouteAlertBothWays: form.offRouteAlertBothWays });
+      const next = await opsApi.saveSettings({ lateAlertMinutes: late, longStopMinutes: stop, offRouteAlertKm: offKm, offRouteAlertBothWays: form.offRouteAlertBothWays, notStartedAlerts: form.notStartedAlerts });
       settings.setData(next);
       setForm(toForm(next));
       setSaved(true);
@@ -135,6 +135,14 @@ function TransportRulesCard() {
             </div>
             <Switch label="Alert for both directions" checked={form.offRouteAlertBothWays}
               onChange={(v) => { setForm((f) => (f ? { ...f, offRouteAlertBothWays: v } : f)); setSaved(false); }} />
+          </div>
+          <div className={cn(row, "pt-3")}>
+            <div>
+              <div className="font-medium">Alert when a timetabled bus has not started</div>
+              <div className="text-muted text-xs">Turn on once the crew of every timetabled bus use the crew app; otherwise it alerts for every departure. The Today page always shows which departures have not started.</div>
+            </div>
+            <Switch label="Not-started alerts" checked={form.notStartedAlerts}
+              onChange={(v) => { setForm((f) => (f ? { ...f, notStartedAlerts: v } : f)); setSaved(false); }} />
           </div>
         </div>
       )}

@@ -19,12 +19,13 @@ const settingsService = require('./settingsService');
 const TZ = () => env.APP_TIME_ZONE || 'Asia/Kolkata';
 
 // ---------------- settings ----------------
-const DEFAULTS = { lateAlertMinutes: 10, longStopMinutes: 10, offRouteAlertKm: 2, offRouteAlertBothWays: true };
+const DEFAULTS = { lateAlertMinutes: 10, longStopMinutes: 10, offRouteAlertKm: 2, offRouteAlertBothWays: true, notStartedAlerts: false };
 const KEYS = {
   lateAlertMinutes: 'late_alert_minutes',
   longStopMinutes: 'long_stop_minutes',
   offRouteAlertKm: 'off_route_alert_km',
   offRouteAlertBothWays: 'off_route_alert_both_ways',
+  notStartedAlerts: 'not_started_alerts',
 };
 
 async function getSettings() {
@@ -470,6 +471,8 @@ async function parkingStopped(bus) {
 const notStartedDone = new Set(); // `${day}:${busId}:${direction}`
 
 async function checkNotStarted(settings) {
+  // Off by default: until every timetabled bus has crew using the app, it would alert all day.
+  if (!settings.notStartedAlerts) return;
   const day = dayIn();
   const now = Date.now();
   const { rows } = await db.query(

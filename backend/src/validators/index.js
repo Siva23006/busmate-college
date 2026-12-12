@@ -329,6 +329,7 @@ const opsSettings = z.object({
   longStopMinutes: z.coerce.number().int().min(3).max(60).optional(),
   offRouteAlertKm: z.coerce.number().min(0.5).max(20).optional(),
   offRouteAlertBothWays: z.boolean().optional(),
+  notStartedAlerts: z.boolean().optional(),
 });
 
 module.exports = {

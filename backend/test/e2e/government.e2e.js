@@ -215,6 +215,10 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
 
   // ---------- Depot views ----------
   await opsService.checkNotStarted(await opsService.getSettings());
+  ok((await q(`SELECT 1 FROM alerts WHERE type = 'NOT_STARTED'`)).length === 0, '"not started" alerts are off by default');
+  const on = await call('PUT', '/ops/settings', admin, { notStartedAlerts: true });
+  ok(on.status === 200 && on.body.notStartedAlerts === true, 'admin switches on "not started" alerts');
+  await opsService.checkNotStarted(await opsService.getSettings());
   const ns = await q(`SELECT message FROM alerts WHERE type = 'NOT_STARTED'`);
   ok(ns.length === 1 && ns[0].message.includes('down departure'), 'timetable DOWN departure with no bus → "not started" alert', ns[0] && ns[0].message);
   const today = await call('GET', '/ops/today', admin);
