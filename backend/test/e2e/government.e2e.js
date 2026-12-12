@@ -137,6 +137,25 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   for (let lat = 13.124; lat <= 13.1405; lat += 0.004) r = await send(lat);
   const crowdAfter = await call('GET', `/passenger/bus/${bus.id}`, pax);
   ok(crowdAfter.body.bus.crowd.onboard === 4, 'after Madhavaram, 3 got down: 4 on board', crowdAfter.body.bus.crowd.levelText);
+
+  // Crew report "how full" instead of tickets: 50 % of capacity 10 = about 5 people, "Filling up".
+  const lvl = await call('POST', '/crew/crowd-level', dTok, { tripId: trip.id, percent: 50 });
+  ok(lvl.status === 200 && lvl.body.crowd.percent === 50 && lvl.body.crowd.level === 'MEDIUM' && lvl.body.crowd.onboard === 5,
+    'driver taps "50%": passengers see 50% · Filling up', JSON.stringify(lvl.body.crowd));
+  const badLvl = await call('POST', '/crew/crowd-level', pax, { tripId: trip.id, percent: 50 });
+  ok(badLvl.status === 403, 'a passenger cannot set the crowd level');
+  const seenLvl = await call('GET', `/passenger/bus/${bus.id}`, pax);
+  ok(seenLvl.body.bus.crowd.percent === 50 && seenLvl.body.bus.crowd.levelText === 'Filling up', 'passenger app shows the crew report');
+  const full = await call('POST', '/crew/crowd-level', cTok.token, { tripId: trip.id, percent: 100 });
+  ok(full.body.crowd.level === 'FULL', 'conductor taps "100%": Full');
+  await call('POST', '/crew/crowd-level', cTok.token, { tripId: trip.id, percent: 30 });
+
+  // "Buses near me": standing near Perambur, the bus is coming with an ETA; timetable listed.
+  const near = await call('GET', '/passenger/nearby?lat=13.1603&lng=80.2004', pax);
+  const n0s = near.body.stops && near.body.stops[0];
+  ok(near.status === 200 && n0s && n0s.name === 'Perambur' && n0s.distanceMeters < 100, 'nearby: Perambur is the nearest stop', n0s && `${n0s.name} ${n0s.distanceMeters} m`);
+  ok(n0s && n0s.buses.some((x) => x.id === bus.id && x.etaToStop && x.etaToStop.seconds > 0 && x.towards === 'Broadway' && x.crowd.percent === 30),
+    'nearby: bus coming to Perambur towards Broadway, with ETA and crowd', JSON.stringify(n0s && n0s.buses.map((x) => [x.busNumber, x.towards, x.etaToStop])));
   for (let lat = 13.143; lat <= 13.1435; lat += 0.003) r = await send(lat);
   const alarm = await q(`SELECT title FROM notifications WHERE type = 'STOP_ALERT'`);
   ok(alarm.length === 1, 'stop alarm rings ~2 km before Perambur', alarm[0] && alarm[0].title);

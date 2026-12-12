@@ -152,7 +152,7 @@ function MonthlyTab({ data, loading, month, setExporter }: { data: MonthlyReport
     <div className="space-y-4">
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Kpi delay={0} label="Trips" value={t.trips.toLocaleString()} hint={`${n0(t.up_trips)} UP · ${n0(t.down_trips)} DOWN`} icon={History} tone="blue" />
-        <Kpi delay={1} label="Passengers" value={n0(t.passengers).toLocaleString()} hint="From tickets" icon={Users} tone="violet" />
+        <Kpi delay={1} label="Passengers" value={n0(t.passengers).toLocaleString()} hint="Estimated from crowd reports" icon={Users} tone="violet" />
         <Kpi delay={2} label="On-time %" value={pct(t.on_time_pct)} hint={`Started within ${late} min`} icon={CheckCircle2} tone={pctTone(t.on_time_pct)} />
         <Kpi delay={3} label="Late starts" value={t.late_starts.toLocaleString()} hint={`${n0(t.not_started)} not started`} icon={AlarmClock} tone={t.late_starts ? "amber" : "green"} />
         <Kpi delay={4} label="Distance" value={`${num1(t.distance_km)} km`} hint={`${t.completed} trips completed`} icon={RouteIcon} tone="sky" />
@@ -164,7 +164,7 @@ function MonthlyTab({ data, loading, month, setExporter }: { data: MonthlyReport
       ) : (
         <>
           <Card delay={6} className="print-avoid-break">
-            <CardHeader title="Buses" subtitle="UP / DOWN trips, passengers from tickets and peak on board in one trip." />
+            <CardHeader title="Buses" subtitle="UP / DOWN trips, estimated passengers and peak on board in one trip." />
             <Table head={["Bus", "Trips (UP/DOWN)", "Passengers", "Peak on board", "On-time %", "Late starts", "Avg trip min", "Distance km", "Overspeed", "Offline", "Off route", "Emergencies",
               "Route changes", "Long stops", "Location off", "Not started"]}>
               {buses.map((b) => (
@@ -325,7 +325,7 @@ function CrowdTab({ data, loading, month, setExporter }: { data: CrowdReport | n
   if (loading && !data) return <Skeleton className="h-72" />;
   if (!data) return null;
   const hasTrips = routes.some((r) => r.trips > 0);
-  if (!hasTrips && !data.hours.length) return <Card><EmptyState icon={Users} title={`No crowd data in ${monthLabel(month)}`} text="Crowd figures come from conductor tickets. They appear once trips run with tickets." /></Card>;
+  if (!hasTrips && !data.hours.length) return <Card><EmptyState icon={Users} title={`No crowd data in ${monthLabel(month)}`} text="Crowd figures come from the crew\u2019s \u201chow full\u201d reports (10\u2013100 %). They appear once buses run." /></Card>;
 
   return (
     <div className="space-y-4">

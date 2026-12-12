@@ -71,15 +71,15 @@ export function crowdInfo(level: CrowdLevel | string | null | undefined): { tone
   return level ? CROWD[level as CrowdLevel] ?? null : null;
 }
 
-/** "Seats available · 12/40" — crowd level with people on board vs seats. */
-export function CrowdChip({ level, onboard, seats, compact }: {
-  level: CrowdLevel | string | null | undefined; onboard?: number | null; seats?: number | null; compact?: boolean;
+/** "50% · Filling up" — how full the bus is (crew report), or people on board vs seats. */
+export function CrowdChip({ level, onboard, seats, percent, compact }: {
+  level: CrowdLevel | string | null | undefined; onboard?: number | null; seats?: number | null; percent?: number | null; compact?: boolean;
 }) {
   const c = crowdInfo(level);
-  if (!c && onboard == null) return null;
-  const count = onboard != null ? (seats ? `${onboard}/${seats}` : `${onboard} on board`) : null;
+  if (!c && onboard == null && percent == null) return null;
+  const count = percent != null ? `${percent}%` : onboard != null ? (seats ? `${onboard}/${seats}` : `${onboard} on board`) : null;
   return (
-    <span title={count ? `${onboard} on board${seats ? ` · ${seats} seats` : ""}` : undefined}>
+    <span title={percent != null ? `Bus ${percent}% full (crew report)` : count ? `${onboard} on board${seats ? ` · ${seats} seats` : ""}` : undefined}>
       <Badge tone={c?.tone ?? "slate"}>
         <Users className="h-3 w-3" />
         {compact ? (count ?? c?.label) : [c?.label, count].filter(Boolean).join(" · ")}

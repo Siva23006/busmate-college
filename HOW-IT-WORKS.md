@@ -8,44 +8,39 @@
 2. **Driver** opens the crew app → *Start duty* → types the bus number (e.g. `TN 01 N 1057`) →
    picks UP or DOWN. The server matches it to the nearest timetable departure (±90 min).
 3. **Conductor** types the same bus number → *Join duty*. Now both phones belong to that trip.
+   Either of them updates how full the bus is (section 2).
 4. The crew app shows a notification "On duty" and keeps sending the bus location **in the
    background**, even with the screen off.
-5. **Passenger** opens the passenger app → From / To → sees the buses on that route with ETA,
-   "Seats available / Standing only" and how fresh the location is → taps a bus → *Set stop alert*.
+5. **Passenger** opens the passenger app → From / To (or **Buses near me**, which finds the nearest
+   bus stops / bus stands from the phone's location and lists the buses coming there with their
+   arrival times) → taps a bus → *Set stop alert*.
 6. The passenger gets: *bus started* → *arriving in N min* → *bus at your stop* → a full‑screen
    **alarm 2–3 km before the destination**.
 7. The driver holds *End duty*. Every passenger alert on that trip ends automatically.
 
-## 2. Tickets and crowd count
+## 2. How full the bus is (crowd)
 
-The conductor's phone works as the ticket (POS) machine:
+The driver or conductor taps one button on the duty screen: **10 % · 30 % · 50 % · 70 % · 80 % · 100 %**
+(100 % = full capacity, standing included). They tap again whenever it changes, usually at a big stop.
 
-- Tickets tab → **From** stop (filled automatically from where the bus is) → **To** stop →
-  number of passengers → type (Regular / Concession / Pass / Luggage) → **ISSUE**.
-- **People on board = passengers on tickets whose destination is not yet reached + manual ±.**
-  When the bus passes a stop, everyone whose ticket ends there is removed.
-- The − / + buttons are for pass holders or people who got down early.
-- Crowd level shown to passengers:
+| Tap | Passengers see |
+|---|---|
+| 10 – 30 % | Seats available |
+| 50 % | Filling up |
+| 70 – 80 % | Standing only |
+| 100 % | Full |
 
-  | Level | When |
-  |---|---|
-  | Seats available | below 60 % of seats |
-  | Filling up | 60 % of seats or more |
-  | Standing only | more people than seats |
-  | Full | 1.5 × seats (bus capacity) |
-
-- **No signal?** The ticket is saved on the phone first and sent later. Each ticket has its own ID,
-  so a ticket sent twice is still counted once.
-- The server can accept tickets from the real ETM/POS machine the same way later (`POST /crew/tickets`).
+Passengers see it at once on the bus card ("50% · Filling up"), and the depot sees it on the live map.
+Each report is also saved per stop for the monthly **Crowd** report (busiest routes and hours).
 
 ## 3. Battery saving (crew app)
 
 | Bus state | GPS | Sending |
 |---|---|---|
-| Moving | high accuracy, every ~5 s / 10 m | together every ~15 s |
-| Stopped 60 s or more | balanced accuracy, every 30 s | one heartbeat a minute |
+| Moving | best GPS accuracy, every ~4 s / 5 m | together every ~10 s |
+| Stopped 60 s or more | GPS, one fix every 20 s | one heartbeat a minute |
 
-- The phone radio wakes up about 4 times a minute instead of 12.
+- The phone radio wakes up about 6 times a minute instead of 15.
 - The motion sensor (sudden braking) runs only on the driver's phone and only while moving.
 - On first duty the app asks to **turn off battery optimisation** for BusMate Crew – please allow
   it, otherwise some phones (Xiaomi, Oppo, Vivo) stop background apps.
@@ -65,8 +60,8 @@ open. If the phone restarts the service, saved points are not lost – they are 
 - **Passengers meanwhile** see the ETA keep counting down, marked **"Estimated · last update N
   min ago"**. After 20 minutes with no signal it says the ETA may not be reliable.
 - **Backup locations** (used only when the crew phone has been silent for 45 s):
-  1. the ticket machine (location sent with each ticket),
-  2. a passenger on the bus who set "I'm on this bus" (accuracy 40 m or better).
+  1. a passenger on the bus who set "I'm on this bus" (accuracy 40 m or better),
+  2. the ticket machine, if one is connected later.
 - The admin dashboard marks such buses as *Estimated* and shows where the location came from.
 - A bus is shown as offline only after 3 minutes of silence (not 1 minute), to avoid false alarms
   on poor roads.
@@ -82,13 +77,35 @@ open. If the phone restarts the service, saved points are not lost – they are 
 - **Lost & Found:** passenger reports bus + date + item; the depot updates the status and the
   passenger gets a notification.
 
-## 7. Admin dashboard pages
+## 7. Routes in the system
+
+| Route | From → To | Type |
+|---|---|---|
+| 57 | Redhills → Broadway | City |
+| 21G | Broadway → Tambaram | City |
+| 70 | Koyambedu (CMBT) → Tambaram | City |
+| 102 | Broadway → Kelambakkam (OMR) | City |
+| 201 | Koyambedu (CMBT) → Tirupati | Long distance |
+| 157 | Koyambedu (CMBT) → Vellore | Long distance |
+| 831 | Koyambedu (CMBT) → Bengaluru | Long distance (AC) |
+| 188 | Kilambakkam (KCBT) → Puducherry | Long distance |
+| 123 | Kilambakkam (KCBT) → Tiruchirappalli | Long distance |
+| 137 | Kilambakkam (KCBT) → Madurai | Long distance (AC) |
+| 309 | Kilambakkam (KCBT) → Salem | Long distance |
+| 460 | Salem → Coimbatore | Long distance |
+
+Every route runs both ways (UP = as listed, DOWN = back, e.g. Tirupati → Koyambedu) with its own
+timetable. Route numbers and times are a starting set: change them in **Routes → (route) → Timetable**
+or **Settings → Routes and timings**. To reload this set: `npm run db:seed:govt` (it replaces all
+routes, buses, crew and trips, and keeps admin logins).
+
+## 8. Admin dashboard pages
 
 Dashboard · Live map · Today (timetable vs actual) · Buses · Routes (stops + timetable) · Crew ·
 Passengers · Alerts · Lost & Found · Reports (Monthly / Driver behaviour / Crowd) · Trip logs ·
 Settings.
 
-## 8. Going live (important)
+## 9. Going live (important)
 
 This version changes the database (new tables, UP/DOWN directions). **Do not point it at the
 college database or deploy it over the college Render service** – that would break the college

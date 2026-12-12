@@ -107,6 +107,14 @@ async function adjustCrowd(req, res) {
   res.json({ crowd: await crowdService.publish(trip.id, await tripState.load(trip.id)) });
 }
 
+/** POST /crew/crowd-level { tripId, percent } : "the bus is N % full" (driver or conductor). */
+async function crowdLevel(req, res) {
+  const { tripId, percent } = req.valid.body;
+  const { trip } = await onDuty(req, tripId);
+  await crowdService.setPercent(trip.id, percent);
+  res.json({ crowd: await crowdService.publish(trip.id, await tripState.load(trip.id)) });
+}
+
 /** GET /crew/trip/:id/tickets : this trip's tickets (newest first) and the crowd count. */
 async function tripTickets(req, res) {
   const { trip } = await onDuty(req, req.valid.params.id);
@@ -159,4 +167,4 @@ async function myTrips(req, res) {
   res.json({ trips: rows });
 }
 
-module.exports = { home, startDuty, endDuty, locationBatch, issueTickets, adjustCrowd, tripTickets, drivingEvents, myTrips };
+module.exports = { home, startDuty, endDuty, locationBatch, issueTickets, adjustCrowd, crowdLevel, tripTickets, drivingEvents, myTrips };

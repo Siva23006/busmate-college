@@ -145,7 +145,7 @@ function TripView({ data, bus, ended, now, fetchedAt, offline }: {
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {ended ? <Badge tone="slate">Trip ended</Badge> : <Badge tone="green" dot pulse>On the way</Badge>}
-          {!ended && bus?.crowd && <CrowdChip level={bus.crowd.level} onboard={bus.crowd.onboard} seats={bus.crowd.seats} />}
+          {!ended && bus?.crowd && <CrowdChip level={bus.crowd.level} onboard={bus.crowd.onboard} percent={bus.crowd.percent} seats={bus.crowd.seats} />}
           {!ended && estimated && <Badge tone="amber">Estimated{staleMin ? ` · last update ${staleMin} min ago` : ""}</Badge>}
           {bus?.isSimulation && <Badge tone="violet">DEMO</Badge>}
         </div>

@@ -317,8 +317,12 @@ class Crowd {
     this.tickets,
     this.adjust,
     this.peak,
+    this.percent,
   });
   final int? tripId;
+
+  /// How full the bus is, as reported by the crew (0, 10, 30, 50, 70, 80, 100). null = not reported yet.
+  final int? percent;
   final int onboard;
   final int? seats;
   final int? capacity;
@@ -350,6 +354,7 @@ class Crowd {
         tickets: _int(j['tickets']),
         adjust: _int(j['adjust']),
         peak: _int(j['peak']),
+        percent: _int(j['percent']),
       );
 
   /// The small {onboard, level} of a tracking acknowledgement, keeping the other numbers.
@@ -364,6 +369,7 @@ class Crowd {
         tickets: tickets,
         adjust: adjust,
         peak: peak == null || onboard > peak! ? onboard : peak,
+        percent: percent,
       );
 }
 

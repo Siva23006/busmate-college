@@ -345,7 +345,7 @@ function LivePanel({ data, live, direction, startAddress, hasStart }: { data: Tr
         </div>
         <BusFlags className="relative mt-1.5 flex flex-wrap gap-1.5" lateMinutes={live.lateMinutes} lateStopName={live.lateStopName} offRoute={live.offRoute} />
         <div className="relative mt-1.5 flex flex-wrap gap-1.5">
-          <CrowdChip level={extra.crowd?.level} onboard={extra.crowd?.onboard} seats={extra.seats} />
+          <CrowdChip level={extra.crowd?.level} onboard={extra.crowd?.onboard} percent={extra.crowd?.percent} seats={extra.seats} />
           <SourceBadge source={live.source} />
           <StaleBadge minutes={stale} estimated={extra.estimated} />
         </div>

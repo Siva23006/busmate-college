@@ -93,7 +93,7 @@ void startTrackingCallback() {
 class TrackingTaskHandler extends TaskHandler {
   // ---- upload ----
   /// Points are sent together this long after the oldest unsent one was taken.
-  static const _batchEvery = Duration(seconds: 15);
+  static const _batchEvery = Duration(seconds: 10);
   static const _maxBatch = 300; // server limit per request
   static const _maxPoints = 1500;
   static const _backoff = [Duration(seconds: 15), Duration(seconds: 30), Duration(seconds: 60), Duration(minutes: 2)];
@@ -134,7 +134,7 @@ class TrackingTaskHandler extends TaskHandler {
   static const _maxSignalTries = 12;
 
   /// One-shot GPS reading when there has been no fix for a while.
-  static const _oneShot = LocationSettings(accuracy: LocationAccuracy.high, timeLimit: Duration(seconds: 8));
+  static const _oneShot = LocationSettings(accuracy: LocationAccuracy.best, timeLimit: Duration(seconds: 10));
 
   static const _tripTitle = 'BusMate: on duty';
   static const _tripText = 'Sharing the bus location with the depot and passengers.';
@@ -271,13 +271,15 @@ class TrackingTaskHandler extends TaskHandler {
     final LocationSettings settings;
     if (defaultTargetPlatform == TargetPlatform.android) {
       settings = moving
-          ? AndroidSettings(accuracy: LocationAccuracy.high, distanceFilter: 10, intervalDuration: const Duration(seconds: 5))
-          // Balanced power (Wi-Fi / cell, GPS mostly off) while the bus stands.
-          : AndroidSettings(accuracy: LocationAccuracy.medium, distanceFilter: 0, intervalDuration: const Duration(seconds: 30));
+          // Moving: best GPS accuracy (fused GPS + sensors), a fix every 4 s or 5 m.
+          ? AndroidSettings(accuracy: LocationAccuracy.bestForNavigation, distanceFilter: 5, intervalDuration: const Duration(seconds: 4))
+          // Standing: still real GPS (Wi-Fi / cell positions can be 100 m off and make the bus "jump"),
+          // but only one fix every 20 s, which keeps the GPS chip mostly asleep.
+          : AndroidSettings(accuracy: LocationAccuracy.high, distanceFilter: 0, intervalDuration: const Duration(seconds: 20));
     } else {
       settings = moving
-          ? const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 10)
-          : const LocationSettings(accuracy: LocationAccuracy.medium, distanceFilter: 20);
+          ? const LocationSettings(accuracy: LocationAccuracy.bestForNavigation, distanceFilter: 5)
+          : const LocationSettings(accuracy: LocationAccuracy.high, distanceFilter: 20);
     }
 
     try {

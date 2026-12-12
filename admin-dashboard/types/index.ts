@@ -214,7 +214,7 @@ export interface Alert {
 }
 
 // ---------- Crowd ----------
-/** Crowd on a bus (from tickets). The full object comes with bus:crowd; live positions carry part of it. */
+/** Crowd on a bus (crew report "N % full"). The full object comes with bus:crowd; live positions carry part of it. */
 export interface Crowd {
   tripId?: number;
   busId?: number;
@@ -227,6 +227,9 @@ export interface Crowd {
   tickets?: number;
   adjust?: number;
   peak?: number | null;
+  /** How full the bus is (crew report: 10, 30, 50, 70, 80, 100). */
+  percent?: number | null;
+  updatedAt?: string | null;
 }
 
 // ---------- Depot operations (/ops/*) ----------
@@ -423,7 +426,7 @@ export interface LiveBusInfo {
   status: string | null;
   position: { latitude: number; longitude: number; heading: number | null; speedKmh: number | null; at: string | null; source: LocationSource | null } | null;
   eta: Eta | null;
-  crowd: { onboard: number | null; seats: number | null; capacity: number | null; level: CrowdLevel | null; levelText: string | null } | null;
+  crowd: { onboard: number | null; seats: number | null; capacity: number | null; level: CrowdLevel | null; levelText: string | null; percent?: number | null } | null;
   message: { kind: string; minutes: number | null; text: string; at: string } | null;
   isSimulation: boolean;
 }

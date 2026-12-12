@@ -33,3 +33,5 @@ flutter-log.txt
 build-log.txt
 APK/
 save-log.txt
+release-log.txt
+govt-update*.tgz

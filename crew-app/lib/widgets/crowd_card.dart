@@ -8,99 +8,29 @@ import '../providers/trip_provider.dart';
 import '../theme/app_theme.dart';
 import 'common.dart';
 
-/// +1 / -1 on board (pass holders, people without a ticket, people getting down).
-/// Shows a short message when it cannot be sent (it needs the network).
-Future<bool> _adjust(BuildContext context, int delta) async {
-  final messenger = ScaffoldMessenger.of(context);
-  HapticFeedback.selectionClick();
-  try {
-    await context.read<TripProvider>().adjustCrowd(delta);
-    return true;
-  } on ApiException catch (e) {
-    messenger.showSnackBar(SnackBar(content: Text(e.message), backgroundColor: BrandColors.red));
-  } catch (_) {
-    messenger.showSnackBar(const SnackBar(content: Text('Could not update the count. Check the network.'), backgroundColor: BrandColors.red));
-  }
-  return false;
-}
+/// The fill levels the crew can pick. 100 % = full capacity (standing included).
+const crowdSteps = [10, 30, 50, 70, 80, 100];
 
-/// Big crowd card (Tickets tab): people on board / seats, level, and +1 / -1.
-class CrowdCard extends StatefulWidget {
-  const CrowdCard({super.key, required this.crowd});
-  final Crowd? crowd;
+String _levelFor(int p) => p <= 0
+    ? 'EMPTY'
+    : p <= 40
+        ? 'LOW'
+        : p < 70
+            ? 'MEDIUM'
+            : p < 90
+                ? 'HIGH'
+                : 'FULL';
 
-  @override
-  State<CrowdCard> createState() => _CrowdCardState();
-}
+String crowdPercentText(int p) => switch (_levelFor(p)) {
+      'EMPTY' => 'Empty',
+      'LOW' => 'Seats available',
+      'MEDIUM' => 'Filling up',
+      'HIGH' => 'Standing only',
+      _ => 'Full',
+    };
 
-class _CrowdCardState extends State<CrowdCard> {
-  bool _busy = false;
-
-  Future<void> _tap(int delta) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    await _adjust(context, delta);
-    if (mounted) setState(() => _busy = false);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = widget.crowd ?? const Crowd();
-    final hint = context.hint;
-    final cap = c.capacity ?? c.seats;
-    final color = crowdColor(c.level);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-            Text('${c.onboard}',
-                style: TextStyle(fontSize: 40, fontWeight: FontWeight.w900, height: 1, color: color, fontFeatures: const [FontFeature.tabularFigures()])),
-            const SizedBox(width: 6),
-            Padding(
-              padding: const EdgeInsets.only(bottom: 4),
-              child: Text(c.seats != null ? '/ ${c.seats} seats' : 'on board',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700, color: hint)),
-            ),
-            const Spacer(),
-            CrowdLevelChip(level: c.level, text: c.levelText, large: true),
-          ]),
-          const SizedBox(height: 4),
-          Text('People on board', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: hint)),
-          if (cap != null && cap > 0) ...[
-            const SizedBox(height: 10),
-            AnimatedBar(value: c.onboard / cap, color: color, height: 8),
-          ],
-          const SizedBox(height: 14),
-          Row(children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: _busy || c.onboard <= 0 ? null : () => _tap(-1),
-                icon: const Icon(Icons.remove_rounded, size: 24),
-                label: const Text('1 got down'),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: BrandColors.amber, foregroundColor: BrandColors.ink),
-                onPressed: _busy ? null : () => _tap(1),
-                icon: _busy
-                    ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.4, color: BrandColors.ink))
-                    : const Icon(Icons.add_rounded, size: 24),
-                label: const Text('1 on board'),
-              ),
-            ),
-          ]),
-          const SizedBox(height: 6),
-          Text('Use +1 for pass holders and people without a ticket.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: hint)),
-        ]),
-      ),
-    );
-  }
-}
-
-/// One-line crowd row for the Live panel: "12 / 40 · Seats available  [−] [+]".
+/// "How full is the bus?" for the Live panel: the current level and one tap per step
+/// (10 · 30 · 50 · 70 · 80 · 100 %). Passengers see it at once as "Seats available / Standing only / Full".
 class CrowdRow extends StatefulWidget {
   const CrowdRow({super.key, required this.crowd});
   final Crowd? crowd;
@@ -110,55 +40,96 @@ class CrowdRow extends StatefulWidget {
 }
 
 class _CrowdRowState extends State<CrowdRow> {
-  bool _busy = false;
+  int? _sending;
 
-  Future<void> _tap(int delta) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    await _adjust(context, delta);
-    if (mounted) setState(() => _busy = false);
+  Future<void> _set(int p) async {
+    if (_sending != null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    HapticFeedback.selectionClick();
+    setState(() => _sending = p);
+    try {
+      await context.read<TripProvider>().setCrowdPercent(p);
+    } on ApiException catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(e.message), backgroundColor: BrandColors.red));
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('Could not update. It needs the network - try again in a moment.'), backgroundColor: BrandColors.red));
+    } finally {
+      if (mounted) setState(() => _sending = null);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final c = widget.crowd ?? const Crowd();
-    return Row(children: [
-      Icon(Icons.groups_rounded, size: 22, color: crowdColor(c.level)),
-      const SizedBox(width: 8),
-      Text('${c.onboard}${c.seats != null ? ' / ${c.seats}' : ''}',
-          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900, fontFeatures: [FontFeature.tabularFigures()])),
-      const SizedBox(width: 8),
-      Flexible(child: CrowdLevelChip(level: c.level, text: c.levelText)),
-      const Spacer(),
-      _RoundButton(icon: Icons.remove_rounded, tooltip: '1 got down', onTap: _busy || c.onboard <= 0 ? null : () => _tap(-1)),
-      const SizedBox(width: 8),
-      _RoundButton(icon: Icons.add_rounded, tooltip: '1 on board (pass / no ticket)', filled: true, onTap: _busy ? null : () => _tap(1)),
+    final c = widget.crowd;
+    final current = c?.percent;
+    final level = current != null ? _levelFor(current) : (c?.level ?? 'EMPTY');
+    final color = crowdColor(level);
+    final title = current == null ? 'How full is the bus?' : 'Bus is $current% full';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Icon(Icons.groups_rounded, size: 22, color: color),
+        const SizedBox(width: 8),
+        Flexible(
+          child: Text(title,
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        ),
+        const SizedBox(width: 8),
+        if (current != null) CrowdLevelChip(level: level, text: crowdPercentText(current)),
+      ]),
+      const SizedBox(height: 8),
+      Row(children: [
+        for (final p in crowdSteps) ...[
+          if (p != crowdSteps.first) const SizedBox(width: 6),
+          Expanded(child: _StepButton(percent: p, selected: current == p, sending: _sending == p, onTap: () => _set(p))),
+        ],
+      ]),
     ]);
   }
 }
 
-class _RoundButton extends StatelessWidget {
-  const _RoundButton({required this.icon, required this.tooltip, required this.onTap, this.filled = false});
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onTap;
-  final bool filled;
+class _StepButton extends StatelessWidget {
+  const _StepButton({required this.percent, required this.selected, required this.sending, required this.onTap});
+  final int percent;
+  final bool selected;
+  final bool sending;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final enabled = onTap != null;
-    return Tooltip(
-      message: tooltip,
+    final color = crowdColor(_levelFor(percent));
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Bus $percent percent full',
       child: Material(
-        color: filled ? BrandColors.amber.withValues(alpha: enabled ? 1 : 0.4) : context.surface,
-        shape: CircleBorder(side: filled ? BorderSide.none : BorderSide(color: context.outline, width: 1.5)),
+        color: selected ? color : context.surface,
+        borderRadius: BorderRadius.circular(12),
         child: InkWell(
-          customBorder: const CircleBorder(),
+          borderRadius: BorderRadius.circular(12),
           onTap: onTap,
-          child: SizedBox(
-            width: 48,
-            height: 48,
-            child: Icon(icon, size: 24, color: filled ? BrandColors.ink : (enabled ? null : context.hint)),
+          child: Container(
+            height: 46,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: selected ? color : context.outline, width: 1.5),
+            ),
+            child: sending
+                ? SizedBox(
+                    width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2.2, color: selected ? Colors.white : color))
+                : FittedBox(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Text('$percent%',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                            color: selected ? Colors.white : color,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          )),
+                    ),
+                  ),
           ),
         ),
       ),

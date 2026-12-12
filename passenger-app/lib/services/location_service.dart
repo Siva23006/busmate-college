@@ -17,6 +17,11 @@ class LocationService {
 
   static Future<Position?> current({bool ask = true}) async {
     if (!await ensurePermission(ask: ask)) return null;
+    // Fast path: a recent, accurate fix the phone already has (no waiting for the GPS).
+    try {
+      final last = await Geolocator.getLastKnownPosition();
+      if (last != null && last.accuracy <= 50 && DateTime.now().difference(last.timestamp) < const Duration(minutes: 2)) return last;
+    } catch (_) {}
     try {
       return await Geolocator.getCurrentPosition(
         locationSettings: LocationSettings(accuracy: LocationAccuracy.high, timeLimit: const Duration(seconds: 10)),

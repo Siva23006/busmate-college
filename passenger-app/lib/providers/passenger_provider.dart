@@ -669,6 +669,13 @@ class PassengerProvider extends ChangeNotifier {
     return ((res['results'] as List?) ?? const []).whereType<Map>().map((r) => SearchResult.fromJson(Map<String, dynamic>.from(r))).toList();
   }
 
+  /// Bus stops / stands near a position, with the buses coming there and the next departures.
+  Future<List<NearbyStop>> nearby(double lat, double lng, {int radius = 2000}) async {
+    final query = Uri(queryParameters: {'lat': lat.toString(), 'lng': lng.toString(), 'radius': radius.toString()}).query;
+    final res = await api.get('/passenger/nearby?$query');
+    return ((res['stops'] as List?) ?? const []).whereType<Map>().map((s) => NearbyStop.fromJson(Map<String, dynamic>.from(s))).toList();
+  }
+
   Future<List<LiveBus>> busByNumber(String number) async {
     final query = Uri(queryParameters: {'number': number.trim()}).query;
     final res = await api.get('/passenger/bus-by-number?$query');

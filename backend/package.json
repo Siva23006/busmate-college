@@ -9,6 +9,7 @@
     "start": "node src/server.js",
     "db:migrate": "node scripts/migrate.js",
     "db:seed:demo": "node scripts/seed-demo.js",
+    "db:seed:govt": "node scripts/seed-govt.js",
     "create-admin": "node scripts/create-admin.js",
     "simulate": "node scripts/simulate-driver.js",
     "test": "node --test"

@@ -40,7 +40,7 @@ async function liveBus(bus) {
       at: bus.location_received_at, source: bus.location_source,
     } : null,
     eta,
-    crowd: crowd && { onboard: crowd.onboard, seats: crowd.seats, capacity: crowd.capacity, level: crowd.level, levelText: crowd.levelText },
+    crowd: crowd && { onboard: crowd.onboard, seats: crowd.seats, capacity: crowd.capacity, level: crowd.level, levelText: crowd.levelText, percent: crowd.percent ?? null, updatedAt: crowd.updatedAt || null },
     message: msg[0] ? { kind: msg[0].kind, minutes: msg[0].minutes, text: msg[0].message, at: msg[0].created_at } : null,
     isSimulation: !!bus.active_trip_is_simulation,
   };
@@ -120,6 +120,90 @@ async function search(req, res) {
   }
   results.sort((x, y) => (y.liveBuses.length - x.liveBuses.length) || ((x.minutesBetween ?? 999) - (y.minutesBetween ?? 999)));
   res.json({ results });
+}
+
+const R = 6371000;
+function meters(aLat, aLng, bLat, bLng) {
+  const toR = Math.PI / 180;
+  const dLat = (bLat - aLat) * toR; const dLng = (bLng - aLng) * toR;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(aLat * toR) * Math.cos(bLat * toR) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+
+/**
+ * GET /passenger/nearby?lat=&lng=&radius= : the bus stops / bus stands nearest to the passenger
+ * (one entry per stop name, up to 6 within `radius` m, else the nearest 3), and for each the buses
+ * coming there now (with ETA, crowd, direction "A → B") and the next timetable departures.
+ */
+async function nearby(req, res) {
+  const { lat, lng, radius } = req.valid.query;
+  const allStops = await routeModel.listStops();
+  const routes = new Map((await routeModel.list()).filter((r) => r.active).map((r) => [String(r.id), r]));
+  const byName = new Map();
+  for (const s of allStops) {
+    if (!routes.has(String(s.route_id))) continue;
+    const d = meters(lat, lng, Number(s.latitude), Number(s.longitude));
+    const key = norm(s.stop_name);
+    const e = byName.get(key) || { name: s.stop_name, latitude: Number(s.latitude), longitude: Number(s.longitude), distance: d, stops: [] };
+    if (d < e.distance) Object.assign(e, { latitude: Number(s.latitude), longitude: Number(s.longitude), distance: d });
+    e.stops.push(s);
+    byName.set(key, e);
+  }
+  let list = [...byName.values()].sort((a, b) => a.distance - b.distance);
+  const within = list.filter((e) => e.distance <= radius);
+  list = (within.length ? within : list).slice(0, within.length ? 6 : 3);
+
+  const buses = (await busModel.list()).filter((b) => b.active_trip_id);
+  const live = new Map();
+  for (const b of buses) live.set(String(b.id), await liveBus(b));
+  const day = ops.dayIn();
+  const { rows: schedules } = await db.query('SELECT * FROM route_schedules WHERE active ORDER BY departure_time');
+  const now = Date.now();
+
+  const out = list.map((e) => {
+    const coming = [];
+    const departures = [];
+    for (const s of e.stops) {
+      const r = routes.get(String(s.route_id));
+      const rs = allStops.filter((x) => String(x.route_id) === String(r.id));
+      const ordered = [...rs].sort((a, b) => a.stop_order - b.stop_order);
+      const first = ordered[0]; const last = ordered[ordered.length - 1];
+      const total = Math.max(0, ...rs.map((x) => Number(x.minutes_from_start) || 0));
+      for (const b of buses.filter((x) => String(x.active_trip_route_id) === String(r.id))) {
+        const info = live.get(String(b.id));
+        const at = info.eta && info.eta.stops.find((x) => String(x.stopId) === String(s.id));
+        if (!at || at.passed) continue;
+        const dir = info.direction;
+        coming.push({
+          ...info,
+          towards: dir === 'DOWN' ? first.stop_name : last.stop_name,
+          stopId: Number(s.id),
+          etaToStop: { seconds: at.etaSeconds, meters: at.remainingMeters, expectedAt: at.expectedAt },
+        });
+      }
+      for (const sc of schedules.filter((x) => String(x.route_id) === String(r.id))) {
+        const m = s.minutes_from_start == null ? 0 : (sc.direction === 'DOWN' ? total - Number(s.minutes_from_start) : Number(s.minutes_from_start));
+        const dep = ops.zonedDateTime(day, sc.departure_time);
+        const atStop = new Date(dep.getTime() + m * 60000);
+        if (atStop.getTime() < now - 2 * 60000 || atStop.getTime() > now + 6 * 3600000) continue;
+        if ((sc.direction === 'UP' && s.id === last.id) || (sc.direction === 'DOWN' && s.id === first.id)) continue; // ends here
+        departures.push({
+          routeId: Number(r.id), routeNumber: r.route_number, routeName: r.route_name, routeType: r.route_type, direction: sc.direction,
+          towards: sc.direction === 'DOWN' ? first.stop_name : last.stop_name, departure: dep, atStop,
+        });
+      }
+    }
+    coming.sort((a, b) => a.etaToStop.seconds - b.etaToStop.seconds);
+    departures.sort((a, b) => a.atStop - b.atStop);
+    return {
+      name: e.name, latitude: e.latitude, longitude: e.longitude, distanceMeters: Math.round(e.distance),
+      walkMinutes: Math.max(1, Math.round(e.distance / 75)),
+      routes: [...new Set(e.stops.map((s) => routes.get(String(s.route_id)).route_number).filter(Boolean))],
+      buses: coming.slice(0, 8),
+      nextDepartures: departures.slice(0, 6),
+    };
+  });
+  res.json({ stops: out });
 }
 
 /** GET /passenger/bus/:id : one bus, live, with its route (stops in stored UP order). */
@@ -270,6 +354,7 @@ async function publicShare(req, res) {
 }
 
 module.exports = {
+  nearby,
   stops, search, bus, busByNumber, home, createWatch, updateWatch, endWatch, shareWatch, sos, location,
   reportLost, myLost, lostList, lostUpdate, publicShare, liveBus,
 };

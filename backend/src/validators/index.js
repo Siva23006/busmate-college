@@ -147,6 +147,8 @@ const tickets = z.object({
     accuracy: z.coerce.number().min(0).max(100000).optional().nullable(),
   })).min(1).max(500),
 });
+const crowdLevel = z.object({ tripId: id, percent: z.coerce.number().int().min(0).max(100) });
+const nearbyQuery = z.object({ lat, lng, radius: z.coerce.number().min(100).max(20000).default(2000) });
 const crowdAdjust = z.object({ tripId: id, delta: z.coerce.number().int().min(-60).max(60).refine((v) => v !== 0, 'Use +1 or -1') });
 const drivingEvents = z.object({
   tripId: id,
@@ -330,6 +332,7 @@ const opsSettings = z.object({
 });
 
 module.exports = {
+  crowdLevel, nearbyQuery,
   trackQuery,
   trackingSignal, parkingPoint, busOnly, todayQuery, logsQuery, parkingSet, teamCreate, teamUpdate, bulkStops, opsSettings,
   idParam, login, forgotPassword, changePassword, register,

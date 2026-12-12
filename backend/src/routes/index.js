@@ -118,6 +118,7 @@ router.post('/crew/duty/end', DRIVER, validate({ body: v.tripEnd }), h(crew.endD
 router.post('/crew/tickets', DRIVER, trackingLimiter, validate({ body: v.tickets }), h(crew.issueTickets));
 router.get('/crew/trip/:id/tickets', DRIVER, byId, h(crew.tripTickets));
 router.post('/crew/crowd', DRIVER, validate({ body: v.crowdAdjust }), h(crew.adjustCrowd));
+router.post('/crew/crowd-level', DRIVER, validate({ body: v.crowdLevel }), h(crew.crowdLevel));
 router.post('/crew/driving-events', DRIVER, trackingLimiter, validate({ body: v.drivingEvents }), h(crew.drivingEvents));
 router.post('/crew/sos', DRIVER, validate({ body: v.sos }), h(feat.sos));
 router.post('/crew/delay', DRIVER, validate({ body: v.driverDelay }), h(feat.delay));
@@ -125,6 +126,7 @@ router.post('/crew/delay', DRIVER, validate({ body: v.driverDelay }), h(feat.del
 // ---------- Passenger app ----------
 router.get('/passenger/home', PASSENGER, h(pax.home));
 router.get('/passenger/stops', ANY, validate({ query: v.passengerStopsQuery }), h(pax.stops));
+router.get('/passenger/nearby', ANY, validate({ query: v.nearbyQuery }), h(pax.nearby));
 router.get('/passenger/search', ANY, validate({ query: v.searchQuery }), h(pax.search));
 router.get('/passenger/bus-by-number', ANY, validate({ query: v.busNumberQuery }), h(pax.busByNumber));
 router.get('/passenger/bus/:id', ANY, byId, h(pax.bus));

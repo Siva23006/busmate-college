@@ -17,7 +17,6 @@ import '../widgets/gps_off_banner.dart';
 import '../widgets/route_timeline.dart';
 import '../widgets/trip_actions.dart';
 import '../widgets/trip_map.dart';
-import 'tabs/tickets_tab.dart';
 
 /// Duty screen: Live (full map + next stop + crowd + HOLD TO END) · Tickets · Stops · More.
 ///
@@ -40,8 +39,7 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
   void initState() {
     super.initState();
     final trips = context.read<TripProvider>();
-    // Conductors mostly issue tickets: open that tab first.
-    _tab = trips.isConductor ? 1 : 0;
+    _tab = 0;
     _tracker = trips.tracker;
     _tracker.onHarsh = _onHarsh;
     // After an app restart the duty is still running on the server: restart GPS.
@@ -156,7 +154,6 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
         // IndexedStack keeps the map alive between tabs (no re-creation, no camera reset).
         body: IndexedStack(index: _tab, children: [
           _live(context, trips, info, travelStops),
-          const TicketsTab(),
           _StopsTab(info: info, tracker: t, onBack: () => setState(() => _tab = 0)),
           _MoreTab(info: info, tracker: t, pendingTickets: trips.pendingTickets, onHome: trips.minimizeDuty),
         ]),
@@ -165,8 +162,6 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
           onDestinationSelected: (i) => setState(() => _tab = i),
           destinations: const [
             NavigationDestination(icon: Icon(Icons.map_outlined), selectedIcon: Icon(Icons.map_rounded), label: 'Live'),
-            NavigationDestination(
-                icon: Icon(Icons.confirmation_number_outlined), selectedIcon: Icon(Icons.confirmation_number_rounded), label: 'Tickets'),
             NavigationDestination(icon: Icon(Icons.format_list_bulleted_rounded), selectedIcon: Icon(Icons.list_alt_rounded), label: 'Stops'),
             NavigationDestination(icon: Icon(Icons.more_horiz_rounded), selectedIcon: Icon(Icons.more_horiz), label: 'More'),
           ],

@@ -19,21 +19,46 @@ function crowdLevel(onboard, seats, capacity) {
   return 'LOW';
 }
 
+/** Level from the crew's "bus is N % full" report (100 % = full capacity, standing included). */
+function levelFromPercent(p) {
+  if (p <= 0) return 'EMPTY';
+  if (p <= 40) return 'LOW';
+  if (p < 70) return 'MEDIUM';
+  if (p < 90) return 'HIGH';
+  return 'FULL';
+}
+
 const LEVEL_TEXT = {
   EMPTY: 'Empty', LOW: 'Seats available', MEDIUM: 'Filling up', HIGH: 'Standing only', FULL: 'Full',
 };
 
 async function current(tripId) {
   const { rows } = await db.query(
-    `SELECT t.id, t.bus_id, t.crowd_adjust, t.peak_onboard, b.seats, b.capacity,
+    `SELECT t.id, t.bus_id, t.crowd_adjust, t.peak_onboard, t.crowd_percent, t.crowd_set_at, b.seats, b.capacity,
             COALESCE((SELECT sum(passengers) FROM tickets k WHERE k.trip_id = t.id AND NOT k.alighted), 0)::int AS ticketed,
             COALESCE((SELECT sum(passengers) FROM tickets k WHERE k.trip_id = t.id), 0)::int AS issued,
             (SELECT count(*) FROM tickets k WHERE k.trip_id = t.id)::int AS tickets
        FROM trips t JOIN buses b ON b.id = t.bus_id WHERE t.id = $1`, [tripId]);
   const r = rows[0];
   if (!r) return null;
+  const seats = Number(r.seats) || 40;
+  const cap = Math.max(seats, Number(r.capacity) || Math.round(seats * 1.5));
+  if (r.crowd_percent != null) {
+    // Crew report "N % full" (no tickets). People on board estimated from the bus capacity.
+    const percent = Number(r.crowd_percent);
+    const onboard = Math.round((percent / 100) * cap);
+    const level = levelFromPercent(percent);
+    return {
+      tripId: Number(r.id), busId: Number(r.bus_id), onboard, seats, capacity: r.capacity != null ? Number(r.capacity) : null,
+      percent, level, levelText: LEVEL_TEXT[level], source: 'CREW', updatedAt: r.crowd_set_at,
+      passengersToday: r.issued, tickets: r.tickets, adjust: r.crowd_adjust, peak: Math.max(r.peak_onboard, onboard),
+    };
+  }
   const onboard = Math.max(0, r.ticketed + r.crowd_adjust);
   return {
+    percent: Math.min(100, Math.round((onboard / cap) * 100)),
+    source: r.tickets ? 'TICKETS' : null,
+    updatedAt: null,
     tripId: Number(r.id),
     busId: Number(r.bus_id),
     onboard,
@@ -82,6 +107,11 @@ async function issue({ trip, crewId, tickets, passedStopIds = new Set() }) {
   return stored;
 }
 
+/** Crew report: the bus is `percent` % full (0, 10, 30, 50, 70, 80, 100). */
+async function setPercent(tripId, percent) {
+  await db.query('UPDATE trips SET crowd_percent = $2, crowd_set_at = now() WHERE id = $1', [tripId, percent]);
+}
+
 /** Conductor's correction: + for pass holders / people without a ticket, - when they get down. */
 async function adjust(tripId, delta) {
   await db.query('UPDATE trips SET crowd_adjust = GREATEST(crowd_adjust + $2, -500) WHERE id = $1', [tripId, delta]);
@@ -96,10 +126,10 @@ async function onStopsPassed(trip, stopIds, state) {
   const crowd = await publish(trip.id, state);
   if (crowd && !trip.is_simulation) {
     await db.query(
-      `INSERT INTO crowd_snapshots (trip_id, bus_id, route_id, stop_id, onboard, seats) VALUES ($1,$2,$3,$4,$5,$6)`,
-      [trip.id, trip.bus_id, trip.route_id, stopIds[stopIds.length - 1], crowd.onboard, crowd.seats]);
+      `INSERT INTO crowd_snapshots (trip_id, bus_id, route_id, stop_id, onboard, seats, percent) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [trip.id, trip.bus_id, trip.route_id, stopIds[stopIds.length - 1], crowd.onboard, crowd.seats, crowd.percent ?? null]);
   }
   return { alighted: rowCount, crowd };
 }
 
-module.exports = { crowdLevel, LEVEL_TEXT, current, publish, issue, adjust, onStopsPassed };
+module.exports = { crowdLevel, levelFromPercent, LEVEL_TEXT, current, publish, issue, setPercent, adjust, onStopsPassed };

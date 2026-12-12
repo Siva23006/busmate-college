@@ -246,7 +246,7 @@ function BusRow({ bus: b, onClick }: { bus: LiveBus; onClick: () => void }) {
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-1.5 text-[13px] font-semibold">{b.bus_number}{b.active_trip_is_simulation && <DemoBadge />}</div>
         <div className="text-muted truncate text-xs">{b.route_number || b.route_name ? routeLabel(b.route_number, b.route_name) : "No route"}{b.active_trip_id ? ` · ${tripTitle(tripDirection(b), b.route_start, b.route_destination)}` : ""}</div>
-        {b.active_trip_id && b.crowd && <div className="mt-1"><CrowdChip compact level={b.crowd.level} onboard={b.crowd.onboard} seats={b.crowd.seats ?? b.seats} /></div>}
+        {b.active_trip_id && b.crowd && <div className="mt-1"><CrowdChip compact level={b.crowd.level} onboard={b.crowd.onboard} percent={b.crowd.percent} seats={b.crowd.seats ?? b.seats} /></div>}
         <BusFlags className="mt-1 flex flex-wrap gap-1" lateMinutes={b.lateMinutes} lateStopName={b.lateStopName} offRoute={b.offRoute}
           parkingState={b.active_trip_id ? null : b.parking_state} />
         {!b.active_trip_id && hasPos(b) && !goingToParking(b) && <div className="text-subtle mt-0.5 text-[11px]">{lastSeenText(b.location_time)}</div>}
@@ -293,7 +293,7 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
         <div className="mt-2 flex flex-wrap gap-1.5">
           <Badge tone={m.tone}>{m.text}</Badge>
           {bus.active_trip_id && <Badge tone="blue">{runTitle(bus)}</Badge>}
-          {bus.active_trip_id && <CrowdChip level={extra.crowd?.level} onboard={extra.crowd?.onboard} seats={extra.seats} />}
+          {bus.active_trip_id && <CrowdChip level={extra.crowd?.level} onboard={extra.crowd?.onboard} percent={extra.crowd?.percent} seats={extra.seats} />}
           {bus.active_trip_id && <SourceBadge source={bus.source} />}
           {bus.active_trip_id && <StaleBadge minutes={stale} estimated={extra.estimated} />}
           {bus.active_trip_is_simulation && <DemoBadge />}
@@ -314,7 +314,7 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
             <span className="min-w-0 flex-1 text-right font-medium"><CrewList crew={extra.crew} fallback={bus.driver_name} /></span>
           </div>
         ) : <Row icon={UserRound} label="Crew">{bus.driver_name ?? "-"}</Row>}
-        {bus.active_trip_id && <Row icon={Users} label="On board">{extra.crowd?.onboard != null ? `${extra.crowd.onboard}${extra.seats ? ` of ${extra.seats} seats` : ""}` : "-"}</Row>}
+        {bus.active_trip_id && <Row icon={Users} label="How full">{extra.crowd?.percent != null ? `${extra.crowd.percent}% (about ${extra.crowd.onboard} people)` : extra.crowd?.onboard != null ? `${extra.crowd.onboard}${extra.seats ? ` of ${extra.seats} seats` : ""}` : "Not reported yet"}</Row>}
         <Row icon={Gauge} label="Speed">{bus.speed != null ? `${Math.round(bus.speed * 3.6)} km/h` : "-"}</Row>
         <Row icon={Crosshair} label="GPS accuracy">{bus.accuracy != null ? `±${Math.round(bus.accuracy)} m` : "-"}{bus.live?.accuracyLevel ? ` · ${bus.live.accuracyLevel}` : ""}</Row>
         <Row icon={Radio} label="Last update">{timeAgo(bus.location_time)}</Row>

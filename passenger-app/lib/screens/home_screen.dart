@@ -11,6 +11,7 @@ import '../widgets/bus_widgets.dart';
 import '../widgets/common.dart';
 import '../widgets/trip_actions.dart';
 import 'main_shell.dart';
+import 'nearby_screen.dart';
 import 'search_results_screen.dart';
 import 'stop_picker_screen.dart';
 import 'track_screen.dart';
@@ -109,6 +110,11 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  Future<void> _openNearby() async {
+    final stop = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const NearbyScreen()));
+    if (stop != null && mounted) setState(() => _from = stop);
+  }
+
   void _openBus(int busId) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => TrackScreen(busId: busId)));
 
   @override
@@ -169,6 +175,29 @@ class _HomeScreenState extends State<HomeScreen> {
                     icon: const Icon(Icons.search_rounded, size: 20),
                     label: const Text('Find buses'),
                   ),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 16),
+
+            // ---------- Near me ----------
+            FadeSlideIn(
+              index: 3,
+              child: BmCard(
+                onTap: _openNearby,
+                padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+                child: Row(children: [
+                  const IconTile(icon: Icons.near_me_rounded, color: BrandColors.green),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Buses near me', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: pal.text)),
+                      const SizedBox(height: 2),
+                      Text('Nearest bus stops and which buses are coming, with times',
+                          style: TextStyle(fontSize: 12.5, color: pal.muted)),
+                    ]),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: pal.muted),
                 ]),
               ),
             ),

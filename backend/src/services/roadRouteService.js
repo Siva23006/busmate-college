@@ -21,27 +21,54 @@ function buildUrl(stops) {
   return `${OSRM_URL}/route/v1/driving/${coords}?overview=full&geometries=geojson`;
 }
 
-/** OSRM response -> [[lat,lng], ...], or null if it holds no usable line. */
-function parsePath(json) {
-  const coords = json && json.code === 'Ok' && json.routes && json.routes[0] && json.routes[0].geometry
-    ? json.routes[0].geometry.coordinates : null;
-  if (!Array.isArray(coords) || coords.length < 2) return null;
+const MAX_SNAP_M = 2000; // a stop the router "finds" further away than this is a wrong match
+
+/** OSRM response -> [[lng,lat], ...] (raw), or null. Rejects a match that snapped a stop too far away. */
+function rawCoords(json) {
+  if (!json || json.code !== 'Ok' || !json.routes || !json.routes[0] || !json.routes[0].geometry) return null;
+  if (Array.isArray(json.waypoints) && json.waypoints.some((w) => Number(w.distance) > MAX_SNAP_M)) return null;
+  const coords = json.routes[0].geometry.coordinates;
+  return Array.isArray(coords) && coords.length >= 2 ? coords : null;
+}
+
+/** [[lng,lat], ...] -> [[lat,lng], ...] thinned to MAX_POINTS. */
+function toPath(coords) {
   const step = Math.ceil(coords.length / MAX_POINTS);
   const kept = step > 1 ? coords.filter((_, i) => i % step === 0 || i === coords.length - 1) : coords;
   const path = kept.map(([lng, lat]) => [Number(Number(lat).toFixed(6)), Number(Number(lng).toFixed(6))]);
   return path.every(([lat, lng]) => Number.isFinite(lat) && Number.isFinite(lng)) ? path : null;
 }
 
-/** Road line through the stops in order. Throws if OSRM fails, times out, or finds no road. */
-async function fetchRoadPath(stops) {
+/** OSRM response -> [[lat,lng], ...], or null if it holds no usable line. */
+function parsePath(json) {
+  const coords = rawCoords(json);
+  return coords ? toPath(coords) : null;
+}
+
+async function osrm(stops) {
   const res = await fetch(buildUrl(stops), {
-    headers: { 'User-Agent': 'BusMate-College/1.0' },
+    headers: { 'User-Agent': 'BusMate/1.0' },
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   if (!res.ok) throw new Error(`OSRM replied HTTP ${res.status}`);
-  const path = parsePath(await res.json());
-  if (!path) throw new Error('OSRM found no road between these stops');
-  return path;
+  return res.json();
+}
+
+/**
+ * Road line through the stops in order. Throws if OSRM fails, times out, or finds no road.
+ * The whole route is asked for in one request; if the router matched any stop to a far-away road
+ * (it happens on long routes with many stops), the line is built leg by leg instead.
+ */
+async function fetchRoadPath(stops) {
+  const whole = rawCoords(await osrm(stops));
+  if (whole) return toPath(whole);
+  const all = [];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const leg = rawCoords(await osrm([stops[i], stops[i + 1]]));
+    if (!leg) throw new Error(`OSRM found no road between stop ${i + 1} and ${i + 2}`);
+    all.push(...(all.length ? leg.slice(1) : leg));
+  }
+  return toPath(all);
 }
 
 /**

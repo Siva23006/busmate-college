@@ -108,8 +108,11 @@ class RouteInfo {
 
 /// Passenger count on the bus: EMPTY | LOW | MEDIUM | HIGH | FULL.
 class Crowd {
-  Crowd({required this.level, this.levelText, this.onboard, this.seats, this.capacity});
+  Crowd({required this.level, this.levelText, this.onboard, this.seats, this.capacity, this.percent});
   final String level;
+
+  /// How full the bus is (crew report: 10, 30, 50, 70, 80, 100 %). null = not reported.
+  final int? percent;
   final String? levelText;
   final int? onboard;
   final int? seats;
@@ -124,8 +127,76 @@ class Crowd {
       onboard: asInt(j['onboard']),
       seats: asInt(j['seats']),
       capacity: asInt(j['capacity']),
+      percent: asInt(j['percent']),
     );
   }
+}
+
+/// One bus stop / bus stand near the passenger, with the buses coming there.
+class NearbyStop {
+  NearbyStop({required this.name, required this.latitude, required this.longitude, required this.distanceMeters,
+      required this.walkMinutes, this.routes = const [], this.buses = const [], this.nextDepartures = const []});
+  final String name;
+  final double latitude;
+  final double longitude;
+  final int distanceMeters;
+  final int walkMinutes;
+  final List<String> routes;
+  final List<NearbyBus> buses;
+  final List<NearbyDeparture> nextDepartures;
+
+  factory NearbyStop.fromJson(Map<String, dynamic> j) => NearbyStop(
+        name: (j['name'] ?? '').toString(),
+        latitude: asDouble(j['latitude']) ?? 0,
+        longitude: asDouble(j['longitude']) ?? 0,
+        distanceMeters: asInt(j['distanceMeters']) ?? 0,
+        walkMinutes: asInt(j['walkMinutes']) ?? 1,
+        routes: ((j['routes'] as List?) ?? const []).map((e) => e.toString()).toList(),
+        buses: ((j['buses'] as List?) ?? const []).whereType<Map>().map((b) => NearbyBus.fromJson(Map<String, dynamic>.from(b))).toList(),
+        nextDepartures: ((j['nextDepartures'] as List?) ?? const [])
+            .whereType<Map>()
+            .map((d) => NearbyDeparture.fromJson(Map<String, dynamic>.from(d)))
+            .toList(),
+      );
+}
+
+/// A running bus coming to a nearby stop.
+class NearbyBus {
+  NearbyBus({required this.bus, required this.stopId, this.towards, this.etaSeconds, this.meters});
+  final LiveBus bus;
+  final int stopId;
+  final String? towards;
+  final int? etaSeconds;
+  final int? meters;
+
+  factory NearbyBus.fromJson(Map<String, dynamic> j) {
+    final eta = asMap(j['etaToStop']);
+    return NearbyBus(
+      bus: LiveBus.fromJson(j),
+      stopId: asInt(j['stopId']) ?? 0,
+      towards: asString(j['towards']),
+      etaSeconds: eta == null ? null : asInt(eta['seconds']),
+      meters: eta == null ? null : asInt(eta['meters']),
+    );
+  }
+}
+
+/// A timetable departure that will reach a nearby stop soon.
+class NearbyDeparture {
+  NearbyDeparture({this.routeNumber, this.routeName, this.direction, this.towards, this.atStop});
+  final String? routeNumber;
+  final String? routeName;
+  final String? direction;
+  final String? towards;
+  final DateTime? atStop;
+
+  factory NearbyDeparture.fromJson(Map<String, dynamic> j) => NearbyDeparture(
+        routeNumber: asString(j['routeNumber']),
+        routeName: asString(j['routeName']),
+        direction: asString(j['direction']),
+        towards: asString(j['towards']),
+        atStop: asDate(j['atStop']),
+      );
 }
 
 class EtaStop {

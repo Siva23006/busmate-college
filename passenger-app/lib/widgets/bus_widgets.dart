@@ -68,7 +68,7 @@ class CrowdChip extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(crowdIcon(c.level), size: large ? 15 : 13, color: color),
         const SizedBox(width: 5),
-        Text(crowdText(c.level, c.levelText),
+        Text(c.percent != null ? '${c.percent}% · ${crowdText(c.level, c.levelText)}' : crowdText(c.level, c.levelText),
             style: TextStyle(color: color, fontSize: large ? 12.5 : 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.2)),
       ]),
     );

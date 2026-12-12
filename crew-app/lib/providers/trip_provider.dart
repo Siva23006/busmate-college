@@ -518,6 +518,16 @@ class TripProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Crew report: "the bus is [percent] % full" (0, 10, 30, 50, 70, 80, 100).
+  Future<void> setCrowdPercent(int percent) async {
+    final trip = activeTrip;
+    if (trip == null) throw ApiException('You are not on duty.');
+    final res = await api.post('/crew/crowd-level', {'tripId': trip.id, 'percent': percent});
+    final c = Crowd.tryParse(res['crowd']);
+    if (c != null && activeTrip?.id == trip.id) crowd = c;
+    notifyListeners();
+  }
+
   static Crowd? _crowdFrom(Map? m) {
     if (m == null) return null;
     try {

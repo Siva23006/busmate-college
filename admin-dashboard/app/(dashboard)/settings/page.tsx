@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useAsync } from "@/hooks/useAsync";
 import { api, errorMessage } from "@/lib/api";
-import { opsApi } from "@/services/busmate";
+import { opsApi, routeApi } from "@/services/busmate";
 import type { OpsSettings } from "@/types";
 import { Switch } from "@/components/ops";
 import { API_URL, GOOGLE_MAPS_API_KEY } from "@/lib/config";
@@ -17,7 +17,7 @@ export default function SettingsPage() {
   const health = useAsync(() => api<{ status: string; database: string }>("/health"));
   return (
     <>
-      <PageHeader title="Settings" subtitle="Server connection, depot alert rules, your account and theme." />
+      <PageHeader title="Settings" subtitle="Routes and timings, depot alert rules, server connection, your account and theme." />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card delay={0} className="space-y-3 p-5 text-[13px]">
           <h3 className="text-[15px] font-semibold">Connection</h3>
@@ -40,6 +40,7 @@ export default function SettingsPage() {
             <Button variant="danger" onClick={logout}>Logout</Button>
           </div>
         </Card>
+        <NetworkCard />
         <TransportRulesCard />
         <Card delay={2} className="space-y-3 p-5 text-[13px]">
           <h3 className="text-[15px] font-semibold">Change password</h3>
@@ -145,6 +146,42 @@ function TransportRulesCard() {
       <p className="text-muted border-t border-[var(--border)] pt-3 text-xs">
         Speed limits (default and per bus) are set on the <Link href="/alerts" className="font-semibold text-primary-text hover:underline">Alerts</Link> page under “Speed limits”.
       </p>
+    </Card>
+  );
+}
+
+/** Routes and timetables at a glance, with links to add a route or edit its stops and timings. */
+function NetworkCard() {
+  const routes = useAsync(() => routeApi.list(), []);
+  const list = (routes.data?.routes ?? []).filter((r) => r.active);
+  const town = list.filter((r) => r.route_type === "TOWN");
+  const long = list.filter((r) => r.route_type !== "TOWN");
+  const Row = ({ r }: { r: (typeof list)[number] }) => (
+    <Link href={`/routes/${r.id}`} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition hover:bg-[var(--surface-2)]">
+      <span className="min-w-[44px] rounded-md bg-amber-400 px-1.5 py-0.5 text-center text-xs font-extrabold text-slate-900">{r.route_number ?? "-"}</span>
+      <span className="min-w-0 flex-1 truncate">{r.route_name}</span>
+      <span className="text-muted text-xs">{r.stop_count ?? r.stops?.length ?? 0} stops</span>
+    </Link>
+  );
+  return (
+    <Card delay={1} className="space-y-3 p-5 text-[13px] lg:row-span-2">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-[15px] font-semibold">Routes and timings</h3>
+        <Link href="/routes" className="inline-flex items-center rounded-lg bg-primary px-3 py-1.5 text-[12.5px] font-semibold text-white transition hover:opacity-90">Add / edit routes</Link>
+      </div>
+      <p className="text-muted">Open a route to change its stops (with minutes from the start), its timetable (UP and DOWN departure times) and the bus for each departure.</p>
+      {routes.loading ? <Skeleton className="h-40" /> : routes.error ? <ErrorBox message={routes.error} /> : (
+        <div className="space-y-3">
+          <div>
+            <div className="text-subtle mb-1 text-[11px] font-bold uppercase tracking-wider">Long distance ({long.length})</div>
+            {long.length ? long.map((r) => <Row key={r.id} r={r} />) : <p className="text-muted px-2">None yet.</p>}
+          </div>
+          <div>
+            <div className="text-subtle mb-1 text-[11px] font-bold uppercase tracking-wider">City / town ({town.length})</div>
+            {town.length ? town.map((r) => <Row key={r.id} r={r} />) : <p className="text-muted px-2">None yet.</p>}
+          </div>
+        </div>
+      )}
     </Card>
   );
 }

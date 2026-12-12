@@ -1,14 +1,14 @@
 // DEMO / SIMULATION crew phone. Pretends to be the crew app so you can try the passenger app and
-// admin dashboard without driving: starts duty, drives the route, issues tickets at stops (like
-// the ticket machine), then ends duty. Requires ALLOW_SIMULATION=true on the server.
+// admin dashboard without driving: starts duty, drives the route, reports how full the bus is at
+// each stop (like the crew would), then ends duty. Requires ALLOW_SIMULATION=true on the server.
 // Every trip it creates is flagged is_simulation and shown as "DEMO / SIMULATION".
 //
 // Usage:
-//   npm run simulate -- --id DEMO-DRV-01 --password Demo@12345 --bus "DEMO TN 01 N 1057" [--direction DOWN]
+//   npm run simulate -- --id DEMO-DRV-01 --password Demo@12345 --bus "TN 01 AN 2011" [--direction DOWN]
 //                       [--speedup 5] [--url http://localhost:4000]
 //   Extra flags: --poor-gps (sometimes sends bad accuracy)
 //                --drop 60  (go silent for 60 s midway, then send the stored points as one batch: low network)
-//                --no-tickets
+//                --no-crowd (no crowd reports)
 const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, arr) => {
   if (a.startsWith('--')) acc.push([a.slice(2), arr[i + 1] && !arr[i + 1].startsWith('--') ? arr[i + 1] : true]);
   return acc;
@@ -61,7 +61,7 @@ async function api(path, { token, method = 'GET', body } = {}) {
   if (DIRECTION === 'DOWN') { points.reverse(); stops.reverse(); }
   console.log(`[DEMO / SIMULATION] trip ${trip.id} on ${bus.bus_number} (route ${route.route_number || ''} ${route.route_name}, ${trip.direction}), x${SPEEDUP} speed`);
 
-  let seg = 0, t = 0, sent = 0, silentUntil = 0, ticketNo = 0;
+  let seg = 0, t = 0, sent = 0, silentUntil = 0;
   const offline = []; // points stored while "out of network"
   const ticketed = new Set();
   const totalSegments = points.length - 1;
@@ -115,22 +115,18 @@ async function api(path, { token, method = 'GET', body } = {}) {
       }
     }
 
-    // Ticket machine: a few tickets at each stop the bus is close to.
-    if (!args['no-tickets']) {
+    // Crew "how full is the bus" report at each stop (10 / 30 / 50 / 70 / 80 / 100 %).
+    if (!args['no-crowd']) {
       const here = stops.findIndex((s, i) => !ticketed.has(s.id) && stopSeg[i] <= seg);
       if (here >= 0 && here < stops.length - 1) {
         ticketed.add(stops[here].id);
-        const tickets = Array.from({ length: 1 + Math.floor(Math.random() * 4) }, () => {
-          const to = stops[here + 1 + Math.floor(Math.random() * (stops.length - here - 1))];
-          ticketNo += 1;
-          return {
-            clientId: `sim-${trip.id}-${ticketNo}`, fromStopId: stops[here].id, toStopId: to.id,
-            passengers: 1 + Math.floor(Math.random() * 3), latitude: pos.lat, longitude: pos.lng, issuedAt: new Date().toISOString(),
-          };
-        });
-        api('/crew/tickets', { token, method: 'POST', body: { tripId: trip.id, tickets } })
-          .then((r) => console.log(`[DEMO] ${tickets.length} ticket(s) at ${stops[here].stop_name} → on board ${r.crowd.onboard} (${r.crowd.levelText})`))
-          .catch((e) => console.log(`[DEMO] tickets failed: ${e.message}`));
+        const steps = [10, 30, 50, 70, 80, 100];
+        // Fills up towards the middle of the route, empties near the end.
+        const mid = 1 - Math.abs((here / Math.max(1, stops.length - 1)) * 2 - 1);
+        const percent = steps[Math.min(steps.length - 1, Math.max(0, Math.round(mid * 4 + Math.random() * 1.5)))];
+        api('/crew/crowd-level', { token, method: 'POST', body: { tripId: trip.id, percent } })
+          .then((r) => console.log(`[DEMO] at ${stops[here].stop_name}: bus ${r.crowd.percent}% full (${r.crowd.levelText})`))
+          .catch((e) => console.log(`[DEMO] crowd report failed: ${e.message}`));
       }
     }
 
