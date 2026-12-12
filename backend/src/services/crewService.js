@@ -62,11 +62,16 @@ async function matchSchedule(routeId, direction, busId) {
       const diff = Math.abs(at.getTime() - now);
       const prefer = r.bus_id && String(r.bus_id) === String(busId) ? 0 : 1; // this bus's own departure first
       if (diff <= 90 * 60000 && (!best || prefer < best.prefer || (prefer === best.prefer && diff < best.diff))) {
-        best = { id: r.id, at, diff, prefer, serviceClass: r.service_class, isAc: r.is_ac };
+        best = { id: r.id, at, diff, prefer, busId: r.bus_id, serviceClass: r.service_class, isAc: r.is_ac };
       }
     }
   }
-  return best && { scheduleId: best.id, scheduledDeparture: best.at, serviceClass: best.serviceClass, isAc: best.isAc };
+  // The departure's bus type only describes this bus if the departure is this bus's (or has no bus).
+  const own = best && (!best.busId || String(best.busId) === String(busId));
+  return best && {
+    scheduleId: best.id, scheduledDeparture: best.at,
+    serviceClass: own ? best.serviceClass : null, isAc: own ? best.isAc : null,
+  };
 }
 
 /**
