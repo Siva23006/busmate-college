@@ -1,169 +1,165 @@
-// Government bus network: Chennai city (MTC) routes and long-distance (TNSTC / SETC) routes from
-// Koyambedu (CMBT, north and west) and Kilambakkam (KCBT, south), with timetables both ways,
-// buses and crew. Stop positions are the bus stands / main stops; road lines come from OSRM.
+// Government long-distance network: TNSTC (Tirupati - Chennai routes 200 and 201) and SETC
+// (Bengaluru, Trichy, Madurai, Nagercoil, Coimbatore), with timetables both ways, the bus type of
+// each departure (Ordinary / Express / Deluxe / Ultra Deluxe / Sleeper, AC or Non-AC), buses and crew.
+// Stop positions are the bus stands / main stops; road lines come from OSRM.
 //
 //   npm run db:seed:govt            -> REPLACES all routes, buses, trips, alerts (keeps admin accounts)
 //
-// Route numbers and timings are a realistic starting set for the depot to edit in the admin portal
-// (Routes -> Timetable); they are not an official TNSTC / SETC timetable.
+// Timings come from published TNSTC / SETC timetables (see ROUTES); the depot can edit them in the
+// admin portal (Routes -> Timetable).
 const bcrypt = require('bcryptjs');
 const db = require('../src/config/db');
 const roadRouteService = require('../src/services/roadRouteService');
 
 const PASSWORD = process.env.CREW_PASSWORD || 'Demo@12345';
 
-const CMBT = ['Koyambedu (CMBT)', 13.0681, 80.2055];
-const KCBT = ['Kilambakkam (KCBT)', 12.8722, 80.0806];
-const S = (stop, minutes) => [...stop, minutes];
-
-// [name, lat, lng] reused by several routes
+// Termini and shared stops: [name, lat, lng]
 const P = {
-  broadway: ['Broadway', 13.0896, 80.2865],
-  central: ['Chennai Central', 13.0823, 80.2753],
+  cmbt: ['Koyambedu (CMBT)', 13.0681, 80.2055],
+  kcbt: ['Kilambakkam (KCBT)', 12.8722, 80.0806],
+  tirupati: ['Tirupati (Central Bus Station)', 13.6280, 79.4230],
+  renigunta: ['Renigunta', 13.6370, 79.5100],
   poonamallee: ['Poonamallee', 13.0473, 80.0945],
   sriperumbudur: ['Sriperumbudur', 12.9675, 79.9419],
-  chengalpattu: ['Chengalpattu', 12.6926, 79.9760],
+  melmaruvathur: ['Melmaruvathur', 12.4290, 79.8320],
   tindivanam: ['Tindivanam', 12.2340, 79.6550],
-  villupuram: ['Villupuram', 11.9401, 79.4861],
+  villupuram: ['Viluppuram', 11.9401, 79.4861],
   ulundurpet: ['Ulundurpet', 11.6880, 79.2880],
+  perambalur: ['Perambalur', 11.2342, 78.8807],
   trichy: ['Tiruchirappalli (Central)', 10.7990, 78.6820],
+  madurai: ['Madurai (Mattuthavani)', 9.9433, 78.1564],
   vellore: ['Vellore', 12.9346, 79.1390],
   walajapet: ['Walajapet', 12.9248, 79.3664],
   salem: ['Salem (New Bus Stand)', 11.6750, 78.1420],
-  guindy: ['Guindy', 13.0083, 80.2127],
-  meenambakkam: ['Meenambakkam', 12.9878, 80.1784],
-  pallavaram: ['Pallavaram', 12.9675, 80.1500],
-  chromepet: ['Chromepet', 12.9516, 80.1416],
-  tambaram: ['Tambaram', 12.9249, 80.1170],
 };
+const S = (stop, minutes) => [...stop, minutes];
 
-const every = (from, to, stepMin) => {
-  const out = [];
-  const [fh, fm] = from.split(':').map(Number); const [th, tm] = to.split(':').map(Number);
-  for (let m = fh * 60 + fm; m <= th * 60 + tm; m += stepMin) out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`);
-  return out;
-};
+// Departure lists: d(times, class, ac) -> [[time, class, ac], ...]
+const d = (times, sc, ac = false) => times.map((t) => [t, sc, ac]);
+const ORD = 'ORDINARY', EXP = 'EXPRESS', DLX = 'DELUXE', UD = 'ULTRA_DELUXE', SLP = 'SLEEPER';
 
+// Timings: TNSTC / SETC timetables published on tickettogetlost.com (Tirupathi bus stand, Chennai
+// Koyambedu / Madhavaram, Kilambakkam KCBT pages) and tnstc.in. Where only one direction was published,
+// the return uses the same pattern. The depot should check them against the official timetable.
 const ROUTES = [
-  // ---------------- Chennai city (MTC) ----------------
+  // ---------------- TNSTC: Tirupati <-> Chennai ----------------
   {
-    number: '57', name: 'Redhills - Broadway', type: 'TOWN', depot: 'Redhills Depot (MTC)', seats: 40, cap: 70, busType: 'TOWN',
+    number: '200', operator: 'TNSTC', name: 'Tirupati - Koyambedu (via Tada, Gummidipoondi)', type: 'MOFUSSIL',
+    depot: 'TNSTC Villupuram Division (Chennai - Tirupati)', reg: 'TN 23 N 200',
     stops: [
-      S(['Redhills', 13.1916, 80.1847], 0), S(['Puzhal', 13.1588, 80.2045], 8), S(['Retteri', 13.1335, 80.2116], 14),
-      S(['Madhavaram Roundtana', 13.1223, 80.2235], 19), S(['Moolakadai', 13.1172, 80.2402], 25), S(['Perambur', 13.1121, 80.2459], 30),
-      S(['Vyasarpadi', 13.1007, 80.2592], 37), S(['Basin Bridge', 13.0924, 80.2700], 43), S(P.broadway, 50),
+      S(P.tirupati, 0), S(P.renigunta, 20), S(['Srikalahasti', 13.7499, 79.6984], 50), S(['Varadaiahpalem', 13.5916, 79.9322], 85),
+      S(['Tada', 13.5838, 80.0341], 110), S(['Gummidipoondi', 13.4065, 80.1091], 140), S(['Kavaraipettai', 13.3358, 80.1489], 152),
+      S(['Red Hills', 13.1916, 80.1847], 185), S(['Madhavaram (MMBT)', 13.1460, 80.2310], 200), S(P.cmbt, 225),
     ],
-    up: every('05:30', '21:30', 30), down: every('06:00', '22:00', 30), buses: 4, reg: 'TN 01 N 57',
+    // UP = Tirupati -> Koyambedu (published "Tirupathi to Chennai via Tada" timings)
+    up: ['04:15', '04:45', '05:30', '09:00', '09:30', '10:00', '10:45', '11:10', '11:30', '12:20', '13:15', '13:45', '14:20',
+      '15:00', '15:45', '16:30', '17:30', '18:30', '19:00', '19:30', '20:00', '21:00', '21:30', '22:00', '23:15'],
+    // DOWN = Koyambedu -> Tirupati (first 04:20, last 22:05 from Madhavaram; times in between spread out)
+    down: ['04:20', '05:00', '05:45', '06:30', '07:30', '08:30', '09:30', '10:30', '11:30', '12:30', '13:30', '14:30', '15:30',
+      '16:30', '17:30', '18:30', '19:30', '20:30', '21:15', '22:05'],
+    // Ordinary, Deluxe and AC buses share the route: every 4th departure AC, every 3rd Deluxe.
+    classFor: (i) => (i % 4 === 3 ? [DLX, true] : i % 3 === 2 ? [DLX, false] : [ORD, false]),
+    fleet: [[ORD, false, 5], [DLX, false, 2], [DLX, true, 2]],
   },
   {
-    number: '21G', name: 'Broadway - Tambaram', type: 'TOWN', depot: 'Tambaram Depot (MTC)', seats: 40, cap: 70, busType: 'TOWN',
+    number: '201', operator: 'TNSTC', name: 'Koyambedu - Tirupati (via Thiruvallur, Tiruttani)', type: 'EXPRESS',
+    depot: 'TNSTC Villupuram Division (Chennai - Tirupati)', reg: 'TN 23 N 201',
     stops: [
-      S(P.broadway, 0), S(P.central, 8), S(['Thousand Lights', 13.0590, 80.2545], 18), S(['Teynampet', 13.0449, 80.2483], 24),
-      S(['Nandanam', 13.0306, 80.2412], 30), S(['Saidapet', 13.0213, 80.2232], 37), S(P.guindy, 43), S(P.meenambakkam, 52),
-      S(P.pallavaram, 60), S(P.chromepet, 66), S(P.tambaram, 78),
+      S(P.cmbt, 0), S(P.poonamallee, 30), S(['Thiruvallur', 13.1430, 79.9070], 65), S(['Tiruttani', 13.1757, 79.6125], 115),
+      S(['Nagari', 13.3215, 79.5860], 140), S(['Puttur', 13.4420, 79.5530], 160), S(P.renigunta, 195), S(P.tirupati, 215),
     ],
-    up: every('05:00', '22:00', 20), down: every('05:30', '22:30', 20), buses: 5, reg: 'TN 01 N 21',
-  },
-  {
-    number: '70', name: 'Koyambedu (CMBT) - Tambaram', type: 'TOWN', depot: 'Tambaram Depot (MTC)', seats: 40, cap: 70, busType: 'TOWN',
-    stops: [
-      S(CMBT, 0), S(['Vadapalani', 13.0503, 80.2121], 10), S(['Ashok Pillar', 13.0358, 80.2108], 17), S(P.guindy, 27),
-      S(['Alandur', 13.0035, 80.2010], 31), S(P.meenambakkam, 40), S(P.pallavaram, 48), S(P.chromepet, 54), S(P.tambaram, 66),
+    upTimes: [
+      ...d(['01:30', '05:40', '06:00', '07:15', '07:45', '08:00', '08:15', '10:00', '10:40', '11:00', '11:20', '12:20', '12:50', '13:20',
+        '13:40', '14:00', '14:40', '15:20', '15:30', '16:00', '17:00', '17:15', '17:40', '18:00', '18:20', '20:15', '20:40', '21:00',
+        '22:25', '22:45', '23:10', '23:20'], EXP),
+      ...d(['04:30', '05:00', '06:45', '09:10', '09:20', '11:45', '12:30', '12:45', '13:00', '13:30', '14:10', '15:00', '15:40', '16:45',
+        '18:45', '19:10', '22:30'], DLX, true),
     ],
-    up: every('05:15', '22:15', 30), down: every('05:45', '22:45', 30), buses: 4, reg: 'TN 01 N 70',
-  },
-  {
-    number: '102', name: 'Broadway - Kelambakkam (OMR)', type: 'TOWN', depot: 'Adyar Depot (MTC)', seats: 40, cap: 70, busType: 'TOWN',
-    stops: [
-      S(P.broadway, 0), S(['Mylapore', 13.0336, 80.2665], 20), S(['Adyar', 13.0063, 80.2574], 35), S(['Thiruvanmiyur', 12.9830, 80.2594], 45),
-      S(['Perungudi', 12.9653, 80.2461], 55), S(['Thoraipakkam', 12.9370, 80.2337], 65), S(['Sholinganallur', 12.9010, 80.2279], 75),
-      S(['Navalur', 12.8459, 80.2265], 90), S(['Siruseri', 12.8240, 80.2230], 97), S(['Kelambakkam', 12.7884, 80.2208], 108),
-    ],
-    up: every('05:30', '21:30', 30), down: every('06:00', '22:00', 30), buses: 4, reg: 'TN 01 N 102',
+    downTimes: d(['03:30', '04:00', '04:20', '04:40', '05:20', '06:00', '06:20', '06:40', '07:30', '08:00', '08:40', '09:00', '09:40',
+      '10:00', '10:20', '10:40', '11:00', '11:20', '11:40', '12:00', '12:20', '12:40', '13:00', '13:20', '13:40', '14:00', '14:20',
+      '15:00', '15:20', '15:40', '16:00', '16:20', '16:40', '17:00', '17:20', '18:00', '18:20', '18:40', '19:00', '19:20', '19:40',
+      '20:00', '20:20', '20:40', '21:00', '21:20', '21:40', '22:00', '22:20', '22:40', '23:10'], EXP)
+      .map((x, i) => (i % 3 === 1 ? [x[0], DLX, true] : x)),
+    fleet: [[EXP, false, 7], [DLX, true, 4]],
   },
 
-  // ---------------- Long distance from Koyambedu (north / west) ----------------
+  // ---------------- SETC: long distance ----------------
   {
-    number: '201', name: 'Koyambedu (CMBT) - Tirupati', type: 'EXPRESS', depot: 'Koyambedu Depot (TNSTC)', seats: 52, cap: 65, busType: 'EXPRESS',
+    number: '831', operator: 'SETC', name: 'Koyambedu (CMBT) - Bengaluru', type: 'DELUXE', depot: 'SETC Chennai', reg: 'TN 01 AN 831',
     stops: [
-      S(CMBT, 0), S(P.poonamallee, 30), S(['Thiruvallur', 13.1430, 79.9070], 65), S(['Tiruttani', 13.1757, 79.6125], 115),
-      S(['Nagari', 13.3215, 79.5860], 140), S(['Puttur', 13.4420, 79.5530], 160), S(['Renigunta', 13.6370, 79.5100], 195),
-      S(['Tirupati (Central Bus Station)', 13.6280, 79.4230], 215),
-    ],
-    up: ['04:30', '05:30', '06:30', '07:30', '09:00', '10:30', '12:00', '14:00', '16:00', '18:00', '20:00', '22:00', '23:30'],
-    down: ['04:00', '05:00', '06:00', '07:30', '09:00', '10:30', '12:30', '14:30', '16:30', '18:30', '20:30', '22:30'],
-    buses: 6, reg: 'TN 01 AN 201',
-  },
-  {
-    number: '157', name: 'Koyambedu (CMBT) - Vellore', type: 'MOFUSSIL', depot: 'Koyambedu Depot (TNSTC)', seats: 52, cap: 70, busType: 'MOFUSSIL',
-    stops: [
-      S(CMBT, 0), S(P.poonamallee, 25), S(P.sriperumbudur, 50), S(['Kancheepuram By-pass', 12.8642, 79.7535], 80),
-      S(['Kaveripakkam', 12.9028, 79.4693], 120), S(P.walajapet, 140), S(['Ranipet', 12.9272, 79.3330], 148), S(P.vellore, 175),
-    ],
-    up: every('05:00', '22:00', 60), down: every('05:00', '22:00', 60), buses: 6, reg: 'TN 23 N 157',
-  },
-  {
-    number: '831', name: 'Koyambedu (CMBT) - Bengaluru', type: 'DELUXE', depot: 'Koyambedu Depot (SETC)', seats: 44, cap: 50, busType: 'AC',
-    stops: [
-      S(CMBT, 0), S(P.poonamallee, 30), S(P.sriperumbudur, 55), S(P.walajapet, 150), S(P.vellore, 185),
+      S(P.cmbt, 0), S(P.poonamallee, 30), S(P.sriperumbudur, 55), S(P.walajapet, 150), S(P.vellore, 185),
       S(['Ambur', 12.7916, 78.7166], 235), S(['Vaniyambadi', 12.6824, 78.6198], 255), S(['Krishnagiri', 12.5196, 78.2135], 310),
       S(['Hosur', 12.7400, 77.8253], 370), S(['Electronic City', 12.8452, 77.6602], 400), S(['Bengaluru (Majestic)', 12.9767, 77.5713], 440),
     ],
-    up: ['06:00', '08:00', '10:00', '13:00', '15:00', '21:00', '22:00', '23:00'],
-    down: ['06:00', '08:30', '10:30', '13:30', '15:30', '21:00', '22:00', '23:00'],
-    buses: 6, reg: 'TN 01 AN 831',
-  },
-
-  // ---------------- Long distance from Kilambakkam (south) ----------------
-  {
-    number: '188', name: 'Kilambakkam (KCBT) - Puducherry', type: 'EXPRESS', depot: 'Kilambakkam Depot (TNSTC)', seats: 52, cap: 65, busType: 'EXPRESS',
-    stops: [
-      S(KCBT, 0), S(P.chengalpattu, 30), S(['Madurantakam', 12.5106, 79.8857], 55), S(['Melmaruvathur', 12.4290, 79.8320], 70),
-      S(P.tindivanam, 100), S(['Puducherry', 11.9340, 79.8250], 150),
-    ],
-    up: every('04:30', '23:00', 45), down: every('04:30', '23:00', 45), buses: 6, reg: 'TN 01 AN 188',
+    upTimes: [...d(['06:00', '08:00', '10:00', '21:00', '22:00'], UD), ...d(['13:30', '22:30'], SLP, true)],
+    downTimes: [...d(['06:00', '08:30', '10:30', '21:00', '22:00'], UD), ...d(['12:30', '22:30'], SLP, true)],
+    fleet: [[UD, false, 3], [SLP, true, 2]],
   },
   {
-    number: '123', name: 'Kilambakkam (KCBT) - Tiruchirappalli', type: 'DELUXE', depot: 'Kilambakkam Depot (SETC)', seats: 44, cap: 50, busType: 'DELUXE',
+    number: '123', operator: 'SETC', name: 'Kilambakkam (KCBT) - Tiruchirappalli', type: 'DELUXE', depot: 'SETC Chennai', reg: 'TN 01 AN 123',
     stops: [
-      S(KCBT, 0), S(P.chengalpattu, 30), S(P.tindivanam, 95), S(P.villupuram, 125), S(P.ulundurpet, 165),
-      S(['Perambalur', 11.2342, 78.8807], 230), S(['Samayapuram', 10.9220, 78.7400], 270), S(P.trichy, 290),
+      S(P.kcbt, 0), S(P.melmaruvathur, 65), S(P.tindivanam, 100), S(P.villupuram, 130), S(P.ulundurpet, 170),
+      S(P.perambalur, 235), S(['Samayapuram', 10.9220, 78.7400], 275), S(P.trichy, 300),
     ],
-    up: ['05:00', '07:00', '09:00', '11:00', '13:00', '15:00', '18:00', '21:00', '22:30', '23:30'],
-    down: ['05:00', '07:00', '09:00', '11:00', '13:00', '15:00', '18:00', '21:00', '22:30', '23:30'],
-    buses: 6, reg: 'TN 01 AN 123',
+    upTimes: [
+      ...d(['04:30', '05:30', '06:30', '07:30', '09:00', '09:30', '10:00', '20:00', '21:00', '21:30', '22:00', '22:15', '22:30', '23:00', '23:05'], UD),
+      ...d(['10:15', '21:30'], DLX, true),
+      ...d(['10:30', '22:45'], SLP),
+      ...d(['21:45', '22:10', '22:30', '22:50', '23:05', '23:25', '23:30', '23:50'], SLP, true),
+    ],
+    fleet: [[UD, false, 6], [DLX, true, 1], [SLP, false, 1], [SLP, true, 4]],
   },
   {
-    number: '137', name: 'Kilambakkam (KCBT) - Madurai', type: 'AC', depot: 'Kilambakkam Depot (SETC)', seats: 40, cap: 44, busType: 'AC',
+    number: '137', operator: 'SETC', name: 'Kilambakkam (KCBT) - Madurai', type: 'DELUXE', depot: 'SETC Chennai', reg: 'TN 01 AN 137',
     stops: [
-      S(KCBT, 0), S(P.chengalpattu, 30), S(P.tindivanam, 95), S(P.villupuram, 125), S(P.ulundurpet, 165),
-      S(['Perambalur', 11.2342, 78.8807], 235), S(P.trichy, 300), S(['Viralimalai', 10.6020, 78.5470], 345),
-      S(['Melur', 10.0320, 78.3380], 425), S(['Madurai (Mattuthavani)', 9.9433, 78.1564], 455),
+      S(P.kcbt, 0), S(P.melmaruvathur, 65), S(P.tindivanam, 100), S(P.villupuram, 130), S(P.ulundurpet, 170),
+      S(P.perambalur, 235), S(P.trichy, 300), S(['Melur', 10.0320, 78.3380], 420), S(P.madurai, 450),
     ],
-    up: ['07:00', '09:30', '13:00', '19:30', '20:30', '21:30', '22:30'],
-    down: ['07:00', '09:30', '13:00', '19:30', '20:30', '21:30', '22:30'],
-    buses: 5, reg: 'TN 01 AN 137',
+    upTimes: [
+      ...d(['04:00', '05:00', '06:00', '18:15', '20:15', '20:30'], UD),
+      ...d(['10:00', '21:00', '22:30'], SLP),
+      ...d(['09:30', '10:30', '11:00', '11:30', '20:30', '20:45', '21:15', '21:30', '22:00', '22:15'], SLP, true),
+    ],
+    fleet: [[UD, false, 4], [SLP, false, 2], [SLP, true, 5]],
   },
   {
-    number: '309', name: 'Kilambakkam (KCBT) - Salem', type: 'EXPRESS', depot: 'Kilambakkam Depot (TNSTC)', seats: 52, cap: 65, busType: 'EXPRESS',
+    number: '198', operator: 'SETC', name: 'Kilambakkam (KCBT) - Nagercoil', type: 'DELUXE', depot: 'SETC Nagercoil', reg: 'TN 01 AN 198',
     stops: [
-      S(KCBT, 0), S(P.chengalpattu, 30), S(P.tindivanam, 95), S(P.villupuram, 125), S(P.ulundurpet, 165),
-      S(['Kallakurichi', 11.7376, 78.9590], 195), S(['Chinnasalem', 11.6340, 78.8730], 210), S(['Attur', 11.5950, 78.6010], 245),
-      S(['Vazhapadi', 11.6560, 78.4020], 295), S(P.salem, 330),
+      S(P.kcbt, 0), S(P.tindivanam, 100), S(P.villupuram, 130), S(P.ulundurpet, 170), S(P.perambalur, 235), S(P.trichy, 300),
+      S(P.madurai, 450), S(['Virudhunagar', 9.5850, 77.9570], 520), S(['Kovilpatti', 9.1740, 77.8710], 575),
+      S(['Tirunelveli (New Bus Stand)', 8.7139, 77.7567], 640), S(['Nagercoil (Vadasery)', 8.1880, 77.4160], 720),
     ],
-    up: ['05:30', '08:00', '10:30', '13:30', '16:00', '20:00', '22:00', '23:30'],
-    down: ['05:30', '08:00', '10:30', '13:30', '16:00', '20:00', '22:00', '23:30'],
-    buses: 5, reg: 'TN 30 N 309',
+    upTimes: [
+      ...d(['06:00', '08:00', '11:00', '13:30', '14:45', '15:20', '16:00', '16:30', '16:50', '18:15', '18:45'], UD),
+      ...d(['17:30'], DLX, true),
+      ...d(['17:00', '17:15'], SLP),
+      ...d(['14:00', '15:30', '18:00', '19:00'], SLP, true),
+    ],
+    fleet: [[UD, false, 6], [DLX, true, 1], [SLP, false, 2], [SLP, true, 3]],
   },
   {
-    number: '460', name: 'Salem - Coimbatore', type: 'MOFUSSIL', depot: 'Salem Depot (TNSTC)', seats: 52, cap: 70, busType: 'MOFUSSIL',
+    number: '460', operator: 'SETC', name: 'Kilambakkam (KCBT) - Coimbatore', type: 'DELUXE', depot: 'SETC Coimbatore', reg: 'TN 01 AN 460',
     stops: [
-      S(P.salem, 0), S(['Sankagiri', 11.4750, 77.8690], 45), S(['Perundurai', 11.2750, 77.5880], 100),
-      S(['Avinashi', 11.1920, 77.2690], 140), S(['Coimbatore (Gandhipuram)', 11.0170, 76.9680], 190),
+      S(P.kcbt, 0), S(P.tindivanam, 100), S(P.villupuram, 135), S(P.ulundurpet, 180), S(['Kallakurichi', 11.7376, 78.9590], 215),
+      S(['Attur', 11.5950, 78.6010], 275), S(P.salem, 360), S(['Sankagiri', 11.4750, 77.8690], 410),
+      S(['Perundurai', 11.2750, 77.5880], 480), S(['Avinashi', 11.1920, 77.2690], 535), S(['Coimbatore (Gandhipuram)', 11.0170, 76.9680], 600),
     ],
-    up: every('05:00', '22:00', 45), down: every('05:00', '22:00', 45), buses: 5, reg: 'TN 30 N 460',
+    upTimes: [
+      ...d(['18:00', '20:10', '20:15', '20:30', '20:50', '20:55', '21:15', '21:20', '22:30'], UD),
+      ...d(['07:00', '15:45', '19:30', '22:00'], SLP),
+      ...d(['09:00', '15:00', '18:15', '19:00', '19:45', '20:15', '20:45', '21:15', '21:30', '22:15', '22:30', '23:15'], SLP, true),
+    ],
+    downTimes: [
+      ...d(['18:00', '19:15', '21:30', '22:30'], UD),
+      ...d(['07:00', '15:45', '19:30', '22:00'], SLP),
+      ...d(['09:00', '15:00', '18:15', '19:00', '19:45', '20:15', '20:45', '21:15', '21:30', '22:15', '22:30', '23:15'], SLP, true),
+    ],
+    fleet: [[UD, false, 5], [SLP, false, 2], [SLP, true, 6]],
   },
 ];
+
+const SEATS = { ORDINARY: [52, 65], EXPRESS: [52, 60], DELUXE: [44, 48], ULTRA_DELUXE: [44, 48], SLEEPER: [30, 30] };
+const OLD_TYPE = (sc, ac) => (ac ? 'AC' : sc === 'ORDINARY' ? 'MOFUSSIL' : sc === 'EXPRESS' ? 'EXPRESS' : 'DELUXE');
 
 const FIRST = ['Murugan', 'Senthil', 'Karthik', 'Ravi', 'Arun', 'Saravanan', 'Prakash', 'Vignesh', 'Suresh', 'Ganesh', 'Rajesh', 'Mani', 'Velu', 'Kumar', 'Bala', 'Dinesh'];
 const COND = ['Selvi', 'Lakshmi', 'Anand', 'Ramesh', 'Kavitha', 'Muthu', 'Raja', 'Devi', 'Siva', 'Arul', 'Priya', 'Mohan', 'Gopi', 'Sundar', 'Revathi', 'Vasanth'];
@@ -200,43 +196,58 @@ async function wipe(client) {
 
       for (const r of ROUTES) {
         const first = r.stops[0][0]; const last = r.stops[r.stops.length - 1][0];
+        const hours = Math.round(r.stops[r.stops.length - 1][3] / 6) / 10;
         const routeId = (await client.query(
           `INSERT INTO routes (route_name, route_number, route_type, description, start_location, destination, is_demo)
            VALUES ($1,$2,$3,$4,$5,$6,FALSE) RETURNING id`,
-          [r.name, r.number, r.type, `${first} to ${last}, about ${Math.round(r.stops[r.stops.length - 1][3] / 60 * 10) / 10} h`, first, last])).rows[0].id;
+          [r.name, r.number, r.type, `${r.operator} · ${first} to ${last}, about ${hours} h`, first, last])).rows[0].id;
         routeIds.push([routeId, r.number]);
-        const st = values(r.stops.map(([name, lat, lng, minutes], i) => {
-          // Bus stands are big: a wider arrival circle at the termini and long-distance stops.
-          const radius = r.type === 'TOWN' ? (i === 0 || i === r.stops.length - 1 ? 200 : 150) : 300;
-          return [routeId, name, lat, lng, i + 1, radius, minutes];
-        }));
+        const st = values(r.stops.map(([name, lat, lng, minutes], i) => [routeId, name, lat, lng, i + 1, 300, minutes]));
         await client.query(`INSERT INTO stops (route_id, stop_name, latitude, longitude, stop_order, geofence_radius, minutes_from_start) VALUES ${st.sql}`, st.params);
-        const bs = values(Array.from({ length: r.buses }, (_, i) => [`${r.reg}${i + 1}`, r.busType, r.seats, r.cap, routeId, r.depot]));
-        const busIds = (await client.query(
-          `INSERT INTO buses (bus_number, registration_number, bus_type, seats, capacity, status, route_id, depot, is_demo)
-           SELECT v.n, v.n, v.t, v.s::int, v.c::int, 'INACTIVE', v.r::bigint, v.d, FALSE
-             FROM (VALUES ${bs.sql}) AS v(n, t, s, c, r, d) RETURNING id, bus_number`, bs.params)).rows
-          .sort((a, b) => a.bus_number.localeCompare(b.bus_number, 'en', { numeric: true })).map((x) => x.id);
-        for (let b = 1; b <= r.buses; b++) {
+
+        // Fleet: buses of each type, numbered 1..n on the route.
+        const fleet = [];
+        for (const [sc, ac, count] of r.fleet) for (let k = 0; k < count; k++) fleet.push([sc, ac]);
+        const bs = values(fleet.map(([sc, ac], i) => {
+          const [seats, cap] = SEATS[sc];
+          return [`${r.reg}${i + 1}`, OLD_TYPE(sc, ac), seats, cap, routeId, r.depot, sc, ac];
+        }));
+        const buses = (await client.query(
+          `INSERT INTO buses (bus_number, registration_number, bus_type, seats, capacity, status, route_id, depot, service_class, is_ac, is_demo)
+           SELECT v.n, v.n, v.t, v.s::int, v.c::int, 'INACTIVE', v.r::bigint, v.d, v.sc, v.ac::boolean, FALSE
+             FROM (VALUES ${bs.sql}) AS v(n, t, s, c, r, d, sc, ac) RETURNING id, bus_number, service_class, is_ac`, bs.params)).rows
+          .sort((a, b) => a.bus_number.localeCompare(b.bus_number, 'en', { numeric: true }));
+        fleet.forEach((_, i) => {
           n += 1;
-          crew.push([`${FIRST[n % FIRST.length]} ${String.fromCharCode(65 + (n % 26))}.`, `D${r.number}${b}`, 'DRIVER', String(phone++), r.depot, false]);
-          crew.push([`${COND[n % COND.length]} ${String.fromCharCode(66 + (n % 25))}.`, `C${r.number}${b}`, 'CONDUCTOR', String(phone++), r.depot, false]);
-        }
+          crew.push([`${FIRST[n % FIRST.length]} ${String.fromCharCode(65 + (n % 26))}.`, `D${r.number}${i + 1}`, 'DRIVER', String(phone++), r.depot, false]);
+          crew.push([`${COND[n % COND.length]} ${String.fromCharCode(66 + (n % 25))}.`, `C${r.number}${i + 1}`, 'CONDUCTOR', String(phone++), r.depot, false]);
+        });
+
+        // Timetable: each departure gets a bus of its own type (round robin within the type).
+        const upTimes = r.upTimes || r.up.map((t, i) => [t, ...r.classFor(i)]);
+        const downTimes = r.downTimes || (r.down ? r.down.map((t, i) => [t, ...r.classFor(i + 1)]) : upTimes);
+        const turn = {};
+        const pick = (sc, ac) => {
+          const same = buses.filter((b) => b.service_class === sc && b.is_ac === ac);
+          const pool = same.length ? same : buses;
+          const key = `${sc}:${ac}`;
+          turn[key] = (turn[key] || 0) + 1;
+          return pool[(turn[key] - 1) % pool.length].id;
+        };
         const sched = [];
-        let k = 0;
-        for (const [dir, times] of [['UP', r.up], ['DOWN', r.down]]) {
-          for (const time of times) { sched.push([routeId, dir, time, busIds[k % busIds.length]]); k += 1; }
+        for (const [dir, list] of [['UP', upTimes], ['DOWN', downTimes]]) {
+          for (const [time, sc, ac] of [...list].sort((a, b) => a[0].localeCompare(b[0]))) sched.push([routeId, dir, time, pick(sc, ac), sc, ac]);
         }
         const sc = values(sched);
         await client.query(
-          `INSERT INTO route_schedules (route_id, direction, departure_time, bus_id)
-           SELECT v.r::bigint, v.d::trip_direction, v.t::time, v.b::bigint FROM (VALUES ${sc.sql}) AS v(r, d, t, b)`, sc.params);
+          `INSERT INTO route_schedules (route_id, direction, departure_time, bus_id, service_class, is_ac)
+           SELECT v.r::bigint, v.d::trip_direction, v.t::time, v.b::bigint, v.c, v.a::boolean FROM (VALUES ${sc.sql}) AS v(r, d, t, b, c, a)`, sc.params);
       }
 
       // Testing accounts (flagged DEMO: simulated trips only notify DEMO passengers).
-      crew.push(['Test Driver Murugan', 'DEMO-DRV-01', 'DRIVER', '9000000001', 'Koyambedu Depot (TNSTC)', true]);
-      crew.push(['Test Conductor Selvi', 'DEMO-CON-01', 'CONDUCTOR', '9000000002', 'Koyambedu Depot (TNSTC)', true]);
-      crew.push(['Test Driver Ravi', 'DEMO-DRV-02', 'DRIVER', '9000000003', 'Kilambakkam Depot (TNSTC)', true]);
+      crew.push(['Test Driver Murugan', 'DEMO-DRV-01', 'DRIVER', '9000000001', 'TNSTC Villupuram Division (Chennai - Tirupati)', true]);
+      crew.push(['Test Conductor Selvi', 'DEMO-CON-01', 'CONDUCTOR', '9000000002', 'TNSTC Villupuram Division (Chennai - Tirupati)', true]);
+      crew.push(['Test Driver Ravi', 'DEMO-DRV-02', 'DRIVER', '9000000003', 'SETC Chennai', true]);
 
       const us = values(crew.map(([name, staffId, , ph, , demo]) => [name, `${staffId.toLowerCase()}@crew.busmate.local`, ph, hash, demo]));
       const users = (await client.query(
@@ -266,7 +277,7 @@ async function wipe(client) {
       console.log(road.ok ? `[govt] route ${number}: road line ${road.points} points` : `[govt] route ${number}: ${road.message}`);
     }
     console.log(`[govt] ${ROUTES.length} routes, ${crewList.length} crew. Crew password: ${PASSWORD}`);
-    console.log('[govt] staff IDs: D<route><n> = driver, C<route><n> = conductor, e.g. D2011 / C2011 (route 201, bus 1)');
+    console.log('[govt] staff IDs: D<route><n> = driver, C<route><n> = conductor, e.g. D2001 / C2001 (route 200, bus 1)');
   } catch (err) {
     console.error('[govt] failed:', err.message);
     process.exitCode = 1;

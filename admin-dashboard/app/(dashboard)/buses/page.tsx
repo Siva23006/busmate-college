@@ -9,14 +9,15 @@ import { BUS_TYPES, ParkingBadge, busTypeLabel } from "@/components/BusBadges";
 import { busApi, routeApi } from "@/services/busmate";
 import { errorMessage } from "@/lib/api";
 import { routeLabel, timeAgo } from "@/lib/format";
-import type { Bus, BusType } from "@/types";
+import type { Bus, BusType, ServiceClass } from "@/types";
+import { SERVICE_CLASSES, busClassLabel } from "@/types";
 import { Badge, Button, Card, DemoBadge, EmptyState, ErrorBox, Field, Input, Modal, PageHeader, Select, Table, TableSkeleton, Td, Toolbar, busStatusLabel, busStatusTone } from "@/components/ui";
 
 type Form = {
-  bus_number: string; registration_number: string; bus_type: BusType; seats: string; capacity: string;
+  bus_number: string; registration_number: string; bus_type: BusType; seats: string; capacity: string; service_class: ServiceClass; is_ac: boolean;
   depot: string; route_id: string; status: Bus["status"];
 };
-const empty: Form = { bus_number: "", registration_number: "", bus_type: "TOWN", seats: "", capacity: "", depot: "", route_id: "", status: "ACTIVE" };
+const empty: Form = { bus_number: "", registration_number: "", bus_type: "MOFUSSIL", seats: "", capacity: "", depot: "", route_id: "", status: "ACTIVE", service_class: "ORDINARY", is_ac: false };
 const STATUSES: Bus["status"][] = ["ACTIVE", "INACTIVE", "MAINTENANCE", "OFFLINE"];
 
 export default function BusesPage() {
@@ -39,6 +40,7 @@ export default function BusesPage() {
     setForm({
       bus_number: b.bus_number, registration_number: b.registration_number ?? "", bus_type: b.bus_type ?? "TOWN",
       seats: b.seats?.toString() ?? "", capacity: b.capacity?.toString() ?? "", depot: b.depot ?? "",
+      service_class: (b.service_class ?? "ORDINARY") as ServiceClass, is_ac: !!b.is_ac,
       route_id: b.route_id?.toString() ?? "", status: b.status,
     });
     setFormError(null);
@@ -57,6 +59,8 @@ export default function BusesPage() {
       bus_number: form.bus_number.trim(),
       registration_number: form.registration_number.trim() || null,
       bus_type: form.bus_type,
+      service_class: form.service_class,
+      is_ac: form.is_ac,
       capacity,
       depot: form.depot.trim() || null,
       status: form.status,
@@ -119,7 +123,7 @@ export default function BusesPage() {
                   <span className="flex items-center gap-2 font-semibold">{b.bus_number}{b.is_demo && <DemoBadge />}</span>
                   {b.registration_number && b.registration_number !== b.bus_number && <span className="text-muted block text-xs">{b.registration_number}</span>}
                 </Td>
-                <Td>{busTypeLabel(b.bus_type)}</Td>
+                <Td>{busClassLabel(b.service_class, b.is_ac)}</Td>
                 <Td className="num">{b.seats ?? "-"}<span className="text-muted"> / {b.capacity ?? "-"}</span></Td>
                 <Td>{b.depot ?? <span className="text-muted">-</span>}</Td>
                 <Td>{b.route_number || b.route_name ? routeLabel(b.route_number, b.route_name) : <span className="text-muted">None</span>}</Td>
@@ -168,7 +172,18 @@ export default function BusesPage() {
               {BUS_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
             </Select>
           </Field>
-          <Field label="Depot"><Input value={form.depot} onChange={set("depot")} placeholder="Basin Bridge" /></Field>
+          <Field label="Bus type (passengers see)" hint={busClassLabel(form.service_class, form.is_ac)}>
+            <div className="flex gap-2">
+              <Select value={form.service_class} onChange={(e: { target: { value: string } }) => setForm((f) => ({ ...f, service_class: e.target.value as ServiceClass }))}>
+                {SERVICE_CLASSES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </Select>
+              <Select value={form.is_ac ? "AC" : "NONAC"} onChange={(e: { target: { value: string } }) => setForm((f) => ({ ...f, is_ac: e.target.value === "AC" }))}>
+                <option value="NONAC">Non-AC</option>
+                <option value="AC">AC</option>
+              </Select>
+            </div>
+          </Field>
+          <Field label="Depot"><Input value={form.depot} onChange={set("depot")} placeholder="SETC Chennai" /></Field>
           <Field label="Seats" hint="Seated passengers"><Input type="number" min={5} max={120} value={form.seats} onChange={set("seats")} placeholder="40" /></Field>
           <Field label="Capacity" hint="Seated + standing"><Input type="number" min={1} max={200} value={form.capacity} onChange={set("capacity")} placeholder="70" /></Field>
           <Field label="Default route">

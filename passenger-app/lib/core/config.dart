@@ -14,7 +14,7 @@ class AppConfig {
   static const String shareBaseUrl = String.fromEnvironment('SHARE_URL', defaultValue: productionShareUrl);
 
   /// A live position older than this is shown as "Estimated" (bus in a low network area).
-  static const Duration estimatedAfter = Duration(seconds: 60);
+  static const Duration estimatedAfter = Duration(seconds: 100);
 
   /// While the passenger is on board, the phone sends its location this often (app in foreground only).
   static const Duration onboardLocationEvery = Duration(seconds: 45);

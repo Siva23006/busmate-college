@@ -31,6 +31,10 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
 
   /// Route picked by hand (null = the bus's default route).
   int? _routeId;
+
+  /// Bus type for this trip (defaults to the bus's usual type when a bus is picked).
+  String? _serviceClass;
+  bool? _isAc;
   bool _busy = false;
   String? _error;
   TrackingStartException? _gpsProblem;
@@ -142,6 +146,8 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
       _bus = b;
       _busCtrl.text = b.number;
       _routeId = null;
+      _serviceClass = b.serviceClass;
+      _isAc = b.isAc;
       _error = null;
     });
   }
@@ -204,7 +210,14 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
       // Typed a number that is in the list: use that bus.
       final match = bus ?? _exactMatch(trips.home?.buses ?? const <BusInfo>[], typed);
       final routeId = _routeId != null && _routeId != match?.routeId ? _routeId : null;
-      final result = await trips.startDuty(busId: match?.id, busNumber: match?.number ?? typed, direction: _direction, routeId: routeId);
+      final result = await trips.startDuty(
+        busId: match?.id,
+        busNumber: match?.number ?? typed,
+        direction: _direction,
+        routeId: routeId,
+        serviceClass: _serviceClass ?? match?.serviceClass,
+        isAc: _isAc ?? match?.isAc,
+      );
       if (!mounted) return;
       navigator.popUntil((r) => r.isFirst); // RootGate now shows the duty screen
       final text = result.joined
@@ -368,6 +381,15 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
                         child: const Text('Change'),
                       ),
                     ),
+                  ),
+                  const SizedBox(height: 20),
+                  // ---------------- 4. Bus type ----------------
+                  const SectionLabel('4 · Bus type'),
+                  _BusTypePicker(
+                    serviceClass: _serviceClass ?? bus?.serviceClass ?? 'ORDINARY',
+                    isAc: _isAc ?? bus?.isAc ?? false,
+                    onClass: (c) => setState(() => _serviceClass = c),
+                    onAc: (v) => setState(() => _isAc = v),
                   ),
                 ],
                 const SizedBox(height: 20),
@@ -589,6 +611,49 @@ class _InfoCard extends StatelessWidget {
               Text(text, style: TextStyle(fontSize: 13, color: context.hint)),
             ]),
           ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// AC / Non-AC switch and Ordinary · Express · Deluxe · Ultra Deluxe · Sleeper chips.
+/// Passengers see the result as e.g. "AC Sleeper" or "Non-AC Ultra Deluxe".
+class _BusTypePicker extends StatelessWidget {
+  const _BusTypePicker({required this.serviceClass, required this.isAc, required this.onClass, required this.onAc});
+  final String serviceClass;
+  final bool isAc;
+  final ValueChanged<String> onClass;
+  final ValueChanged<bool> onAc;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: false, label: Text('Non-AC'), icon: Icon(Icons.air_rounded)),
+              ButtonSegment(value: true, label: Text('AC'), icon: Icon(Icons.ac_unit_rounded)),
+            ],
+            selected: {isAc},
+            onSelectionChanged: (s) => onAc(s.first),
+            showSelectedIcon: false,
+          ),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final c in serviceClasses)
+              ChoiceChip(
+                label: Text(serviceClassText(c)),
+                selected: serviceClass == c,
+                onSelected: (_) => onClass(c),
+                labelStyle: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+          ]),
+          const SizedBox(height: 10),
+          Text('Passengers will see: ${busClassLabel(serviceClass, isAc)}',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: context.hint)),
         ]),
       ),
     );

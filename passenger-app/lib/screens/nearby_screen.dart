@@ -186,6 +186,7 @@ class _StopCard extends StatelessWidget {
                   child: Text('to ${d.towards ?? '-'}',
                       maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, color: pal.muted)),
                 ),
+                if (d.busClass != null) BusClassChip(busClass: d.busClass),
               ]),
             ),
         ],
@@ -218,6 +219,7 @@ class _BusRow extends StatelessWidget {
               const SizedBox(height: 3),
               Wrap(spacing: 6, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
                 Text(b.busNumber, style: TextStyle(fontSize: 12, color: pal.muted, fontWeight: FontWeight.w600)),
+                if (b.busClass != null) BusClassChip(busClass: b.busClass),
                 if (b.crowd != null) CrowdChip(crowd: b.crowd),
                 if (estimated) const EstimatedBadge(),
               ]),

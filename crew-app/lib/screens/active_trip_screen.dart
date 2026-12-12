@@ -605,6 +605,10 @@ class _MoreTab extends StatelessWidget {
               SummaryRow(icon: Icons.route_rounded, label: 'Route', value: info.route?.title ?? info.trip.routeTitle ?? '-'),
               const Divider(),
               SummaryRow(icon: Icons.swap_vert_rounded, label: 'Direction', value: directionLabel(info.trip.direction)),
+              if (info.trip.busClass != null) ...[
+                const Divider(),
+                SummaryRow(icon: Icons.airline_seat_recline_extra_rounded, label: 'Bus type', value: info.trip.busClass!),
+              ],
               if (info.trip.driverName != null) ...[
                 const Divider(),
                 SummaryRow(icon: Icons.airline_seat_recline_normal_rounded, label: 'Driver', value: info.trip.driverName!),
@@ -631,8 +635,8 @@ class _MoreTab extends StatelessWidget {
               StatusLine(
                 icon: Icons.gps_fixed_rounded,
                 label: 'GPS',
-                value: gps == GpsState.unavailable || fix == null ? 'No signal' : accuracyLabel(fix.accuracy),
-                level: gps == GpsState.connected ? Level.good : gps == GpsState.weak ? Level.warn : Level.bad,
+                value: gps == GpsState.unavailable || fix == null ? (t.secondsWithoutFix < 60 ? 'Searching…' : 'No signal') : accuracyLabel(fix.accuracy),
+                level: gps == GpsState.connected ? Level.good : (gps == GpsState.weak || (fix == null && t.secondsWithoutFix < 60)) ? Level.warn : Level.bad,
               ),
               const Divider(),
               StatusLine(

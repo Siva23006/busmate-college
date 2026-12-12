@@ -49,7 +49,7 @@ async function findBus({ busId, busNumber }) {
 /** Nearest timetable departure (within 90 min) for this route and direction, as a date-time today. */
 async function matchSchedule(routeId, direction, busId) {
   const { rows } = await db.query(
-    `SELECT id, departure_time, bus_id FROM route_schedules
+    `SELECT id, departure_time, bus_id, service_class, is_ac FROM route_schedules
       WHERE route_id = $1 AND direction = $2 AND active`, [routeId, direction]);
   if (!rows.length) return null;
   const day = opsService.dayIn();
@@ -62,18 +62,18 @@ async function matchSchedule(routeId, direction, busId) {
       const diff = Math.abs(at.getTime() - now);
       const prefer = r.bus_id && String(r.bus_id) === String(busId) ? 0 : 1; // this bus's own departure first
       if (diff <= 90 * 60000 && (!best || prefer < best.prefer || (prefer === best.prefer && diff < best.diff))) {
-        best = { id: r.id, at, diff, prefer };
+        best = { id: r.id, at, diff, prefer, serviceClass: r.service_class, isAc: r.is_ac };
       }
     }
   }
-  return best && { scheduleId: best.id, scheduledDeparture: best.at };
+  return best && { scheduleId: best.id, scheduledDeparture: best.at, serviceClass: best.serviceClass, isAc: best.isAc };
 }
 
 /**
  * Start duty on a bus. Joins the running trip if the bus already has one; otherwise starts a trip.
  * direction: UP (start terminus -> end terminus, stops in stored order) or DOWN (reverse).
  */
-async function startDuty(user, { busId, busNumber, routeId, direction = 'UP', simulation = false }) {
+async function startDuty(user, { busId, busNumber, routeId, direction = 'UP', simulation = false, serviceClass, isAc }) {
   if (simulation && !env.allowSimulation) throw AppError.forbidden('Simulation mode is disabled on this server.');
   const crew = await crewForUser(user);
   const bus = await findBus({ busId, busNumber });
@@ -83,7 +83,13 @@ async function startDuty(user, { busId, busNumber, routeId, direction = 'UP', si
   // Already on duty somewhere else? Finish that first (same bus = resume).
   const duty = await currentDuty(crew.id);
   if (duty) {
-    if (String(duty.bus_id) === String(bus.id)) return { trip: duty, resumed: true, joined: false };
+    if (String(duty.bus_id) === String(bus.id)) {
+      if (serviceClass || isAc != null) {
+        await db.query('UPDATE trips SET service_class = COALESCE($2, service_class), is_ac = COALESCE($3, is_ac) WHERE id = $1',
+          [duty.id, serviceClass || null, isAc ?? null]);
+      }
+      return { trip: duty, resumed: true, joined: false };
+    }
     throw AppError.conflict(`You are still on duty on ${duty.bus_number}. End that duty first.`);
   }
 
@@ -104,8 +110,11 @@ async function startDuty(user, { busId, busNumber, routeId, direction = 'UP', si
   const tripId = await db.withTransaction(async (client) => {
     const id = await tripModel.createActive({ busId: bus.id, driverId: crew.id, routeId: route, isSimulation: !!simulation, direction }, client);
     await client.query(
-      'UPDATE trips SET schedule_id = $2, scheduled_departure = $3 WHERE id = $1',
-      [id, schedule ? schedule.scheduleId : null, schedule ? schedule.scheduledDeparture : null]);
+      'UPDATE trips SET schedule_id = $2, scheduled_departure = $3, service_class = $4, is_ac = $5 WHERE id = $1',
+      [id, schedule ? schedule.scheduleId : null, schedule ? schedule.scheduledDeparture : null,
+        // What the driver picked; else what the timetable says runs; else the bus's own type.
+        serviceClass || (schedule && schedule.serviceClass) || bus.service_class || 'ORDINARY',
+        isAc ?? (schedule && schedule.isAc) ?? bus.is_ac ?? false]);
     await client.query('INSERT INTO trip_crew (trip_id, crew_id, crew_role) VALUES ($1, $2, $3)', [id, crew.id, crew.crew_role || 'DRIVER']);
     await client.query(`UPDATE buses SET status = 'ACTIVE' WHERE id = $1`, [bus.id]);
     return id;

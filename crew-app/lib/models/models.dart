@@ -205,8 +205,14 @@ class BusInfo {
     this.parkingLongitude,
     this.parkingRadiusM,
     this.parkingState,
+    this.serviceClass = 'ORDINARY',
+    this.isAc = false,
   });
   final int id;
+
+  /// ORDINARY | EXPRESS | DELUXE | ULTRA_DELUXE | SLEEPER (the bus's usual type, or the running trip's).
+  final String serviceClass;
+  final bool isAc;
 
   /// e.g. "TN 01 N 1057".
   final String number;
@@ -290,8 +296,28 @@ class BusInfo {
       parkingLongitude: _double(j['parking_longitude']),
       parkingRadiusM: _double(j['parking_radius_m']),
       parkingState: j['parking_state']?.toString(),
+      serviceClass: _str(j['current_service_class']) ?? _str(j['service_class']) ?? 'ORDINARY',
+      isAc: (j['current_is_ac'] ?? j['is_ac']) == true,
     );
   }
+}
+
+/// Bus types the driver can choose (what passengers see).
+const serviceClasses = ['ORDINARY', 'EXPRESS', 'DELUXE', 'ULTRA_DELUXE', 'SLEEPER'];
+
+String serviceClassText(String? c) => switch (c) {
+      'EXPRESS' => 'Express',
+      'DELUXE' => 'Deluxe',
+      'ULTRA_DELUXE' => 'Ultra Deluxe',
+      'SLEEPER' => 'Sleeper',
+      _ => 'Ordinary',
+    };
+
+/// "AC Sleeper", "Non-AC Ultra Deluxe", "Ordinary".
+String busClassLabel(String? c, bool ac) {
+  final t = serviceClassText(c);
+  if (ac) return 'AC ${t == 'Ordinary' ? 'Bus' : t}';
+  return (c == 'DELUXE' || c == 'ULTRA_DELUXE' || c == 'SLEEPER') ? 'Non-AC $t' : t;
 }
 
 /// Crowd levels: EMPTY | LOW | MEDIUM | HIGH | FULL.
@@ -390,6 +416,8 @@ class Trip {
     this.distanceMeters,
     this.durationSeconds,
     this.isSimulation = false,
+    this.serviceClass,
+    this.isAc,
     this.direction = dirUp,
     this.stopsReached,
     this.stopsTotal,
@@ -412,6 +440,8 @@ class Trip {
   final double? distanceMeters;
   final int? durationSeconds;
   final bool isSimulation;
+  final String? serviceClass;
+  final bool? isAc;
   final String direction;
   final int? stopsReached;
   final int? stopsTotal;
@@ -464,7 +494,12 @@ class Trip {
         peakOnboard: _int(j['peak_onboard']),
         passengers: _int(j['passengers']),
         crewRole: _str(j['crew_role']),
+        serviceClass: _str(j['service_class']),
+        isAc: j['is_ac'] is bool ? j['is_ac'] as bool : null,
       );
+
+  /// "AC Sleeper" etc., or null when the trip has no bus type yet.
+  String? get busClass => serviceClass == null && isAc == null ? null : busClassLabel(serviceClass, isAc ?? false);
 }
 
 /// Current duty of GET /crew/home: {trip, bus (+route), crowd}.

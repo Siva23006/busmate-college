@@ -124,7 +124,8 @@ class _RouteResultCard extends StatelessWidget {
                   maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, color: pal.muted, fontWeight: FontWeight.w600)),
             ]),
           ),
-          if (r.routeType != null) ...[const SizedBox(width: 6), _TypeTag(busTypeText(r.routeType))],
+          const SizedBox(width: 6),
+          const _TypeTag('TNSTC / SETC'),
         ]),
         if (meta.isNotEmpty) ...[
           const SizedBox(height: 8),
@@ -161,6 +162,11 @@ class _RouteResultCard extends StatelessWidget {
                   Icon(Icons.schedule_rounded, size: 14, color: pal.muted),
                   const SizedBox(width: 5),
                   Text(clockTime(d.atStop ?? d.departure), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.text)),
+                  if (d.busClass != null) ...[
+                    const SizedBox(width: 6),
+                    Text(d.busClass!.label,
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: d.busClass!.isAc ? const Color(0xFF0284C7) : pal.muted)),
+                  ],
                 ]),
               ),
           ]),
@@ -206,6 +212,7 @@ class _LiveBusTile extends StatelessWidget {
                     ),
                     if (b.isSimulation) ...[const SizedBox(width: 6), const DemoTag()],
                   ]),
+                  if (b.busClass != null) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: BusClassChip(busClass: b.busClass)),
                   Text(
                     secs == null ? 'Arrival time not known yet' : arrivesText(secs),
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: pal.accentText),

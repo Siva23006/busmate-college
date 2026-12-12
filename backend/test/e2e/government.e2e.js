@@ -97,10 +97,13 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   // Passenger waits at Puzhal (alert set before the bus starts); 10-minute "bus coming" alert.
   const w = await call('POST', '/passenger/watch', pax, { busId: bus.id, boardingStopId: S.Puzhal.id, destinationStopId: S.Perambur.id, alertMinutes: 10, alertKm: 2 });
   ok(w.status === 201 && !w.body.watch.trip_id, 'passenger sets alert before the bus starts: waiting at Puzhal, getting down at Perambur');
-  const duty = await call('POST', '/crew/duty/start', dTok, { busNumber: 'tn-01-n-1234', direction: 'UP' });
+  const duty = await call('POST', '/crew/duty/start', dTok, { busNumber: 'tn-01-n-1234', direction: 'UP', serviceClass: 'ULTRA_DELUXE', isAc: true });
   ok(duty.status === 201 && duty.body.trip.status === 'ACTIVE' && duty.body.trip.schedule_id, 'driver starts duty by bus number; matched to the timetable departure');
   const trip = duty.body.trip;
   const join = await call('POST', '/crew/duty/start', cTok.token, { busNumber: 'TN01N1234' });
+  ok(duty.body.trip.service_class === 'ULTRA_DELUXE' && duty.body.trip.is_ac === true, 'driver picks the bus type at duty start: AC Ultra Deluxe');
+  const cls = await call('GET', `/passenger/bus/${duty.body.trip.bus_id}`, pax);
+  ok(cls.body.bus.busClass && cls.body.bus.busClass.label === 'AC Ultra Deluxe', 'passenger sees "AC Ultra Deluxe"', JSON.stringify(cls.body.bus.busClass));
   ok(join.status === 200 && join.body.joined === true && String(join.body.trip.id) === String(trip.id), 'conductor joins the same trip');
 
   const share = await call('POST', `/passenger/watch/${w.body.watch.id}/share`, pax);

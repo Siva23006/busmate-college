@@ -107,7 +107,7 @@ class TrackingTaskHandler extends TaskHandler {
   /// Standing -> moving when faster than this (m/s) or farther than [_wakeMeters].
   static const _wakeSpeed = 2.0;
   static const _wakeMeters = 30.0;
-  static const _heartbeatEvery = Duration(seconds: 60);
+  static const _heartbeatEvery = Duration(seconds: 30);
 
   /// No GPS fix at all for this long: ask the GPS once for a fresh reading.
   static const _refreshAfter = Duration(seconds: 90);

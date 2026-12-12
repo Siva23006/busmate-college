@@ -336,7 +336,7 @@ function getPassengerEta(busId, lastSeenAt) {
   if (!eta) return null;
   const seen = lastSeenAt ? new Date(lastSeenAt).getTime() : Date.now();
   const staleSeconds = Math.max(0, Math.round((Date.now() - seen) / 1000));
-  if (staleSeconds < 60) return { ...eta, estimated: false, staleSeconds };
+  if (staleSeconds < 100) return { ...eta, estimated: false, staleSeconds }; // a standing bus reports every 30 s
   if (staleSeconds > 20 * 60) return { ...eta, estimated: true, staleSeconds, unreliable: true };
   const shift = (x) => x && { ...x, etaSeconds: Math.max(0, x.etaSeconds - staleSeconds) };
   return {

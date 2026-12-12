@@ -3,12 +3,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft, ArrowLeftRight, ChevronRight, Crosshair, Gauge, Maximize2, Minimize2, Radio, Signal, UserRound,
-  Route as RouteIcon, Clock, Timer, Navigation, SquareParking, MapPin, Users, Flag,
+  Route as RouteIcon, Clock, Timer, Navigation, SquareParking, MapPin, Users, Flag, Bus as BusIcon,
 } from "lucide-react";
 import type { LiveBus } from "@/hooks/useLiveBuses";
 import type { Connection } from "@/hooks/useLiveBuses";
 import { routeApi } from "@/services/busmate";
 import type { Route } from "@/types";
+import { busClassLabel } from "@/types";
 import { BusMarker, FitBounds, LastSeenMarker, MapView, PanTo, ParkingMarker, Polyline, StartMarker, StopMarker, routeLine, stopsForDirection, type LatLng } from "./MapView";
 import { BusFlags, CrowdChip, SourceBadge, StaleBadge, lastSeenText, parkingInfo, staleMinutes } from "./BusBadges";
 import { CrewList, useBusLiveInfo } from "./BusLiveInfo";
@@ -314,6 +315,7 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
             <span className="min-w-0 flex-1 text-right font-medium"><CrewList crew={extra.crew} fallback={bus.driver_name} /></span>
           </div>
         ) : <Row icon={UserRound} label="Crew">{bus.driver_name ?? "-"}</Row>}
+        <Row icon={BusIcon} label="Bus type">{busClassLabel(bus.current_service_class ?? bus.service_class, bus.current_is_ac ?? bus.is_ac)}</Row>
         {bus.active_trip_id && <Row icon={Users} label="How full">{extra.crowd?.percent != null ? `${extra.crowd.percent}% (about ${extra.crowd.onboard} people)` : extra.crowd?.onboard != null ? `${extra.crowd.onboard}${extra.seats ? ` of ${extra.seats} seats` : ""}` : "Not reported yet"}</Row>}
         <Row icon={Gauge} label="Speed">{bus.speed != null ? `${Math.round(bus.speed * 3.6)} km/h` : "-"}</Row>
         <Row icon={Crosshair} label="GPS accuracy">{bus.accuracy != null ? `±${Math.round(bus.accuracy)} m` : "-"}{bus.live?.accuracyLevel ? ` · ${bus.live.accuracyLevel}` : ""}</Row>

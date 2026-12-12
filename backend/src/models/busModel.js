@@ -13,6 +13,8 @@ const BUS_SELECT = `
          t.start_time     AS active_trip_start,
          t.is_simulation  AS active_trip_is_simulation,
          t.direction      AS active_trip_direction,
+         COALESCE(t.service_class, b.service_class) AS current_service_class,
+         COALESCE(t.is_ac, b.is_ac)                 AS current_is_ac,
          t.start_latitude AS trip_start_latitude,
          t.start_longitude AS trip_start_longitude,
          r.start_location AS route_start,
@@ -50,7 +52,7 @@ async function findByRouteId(routeId) {
 }
 
 // driver_id: optional regular driver; any crew member can start duty on any bus.
-const FIELDS = ['bus_number', 'registration_number', 'capacity', 'seats', 'bus_type', 'depot', 'status', 'driver_id', 'route_id'];
+const FIELDS = ['bus_number', 'registration_number', 'capacity', 'seats', 'bus_type', 'service_class', 'is_ac', 'depot', 'status', 'driver_id', 'route_id'];
 
 async function create(data) {
   const cols = FIELDS.filter((f) => data[f] !== undefined);

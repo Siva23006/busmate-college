@@ -39,16 +39,16 @@ async function schedules(req, res) {
 }
 
 async function scheduleCreate(req, res) {
-  const { direction, departure_time: time, bus_id: busId, active } = req.valid.body;
+  const { direction, departure_time: time, bus_id: busId, active, service_class: sc, is_ac: ac } = req.valid.body;
   const { rows } = await db.query(
-    `INSERT INTO route_schedules (route_id, direction, departure_time, bus_id, active)
-     VALUES ($1,$2,$3,$4,COALESCE($5, TRUE)) RETURNING *`,
-    [req.valid.params.id, direction, time, busId ?? null, active ?? null]);
+    `INSERT INTO route_schedules (route_id, direction, departure_time, bus_id, active, service_class, is_ac)
+     VALUES ($1,$2,$3,$4,COALESCE($5, TRUE),$6,$7) RETURNING *`,
+    [req.valid.params.id, direction, time, busId ?? null, active ?? null, sc ?? null, ac ?? null]);
   res.status(201).json({ schedule: rows[0] });
 }
 
 async function scheduleUpdate(req, res) {
-  const map = { direction: 'direction', departure_time: 'departure_time', bus_id: 'bus_id', active: 'active' };
+  const map = { direction: 'direction', departure_time: 'departure_time', bus_id: 'bus_id', active: 'active', service_class: 'service_class', is_ac: 'is_ac' };
   const keys = Object.keys(map).filter((k) => req.valid.body[k] !== undefined);
   if (!keys.length) throw AppError.badRequest('Nothing to update.');
   const { rows } = await db.query(

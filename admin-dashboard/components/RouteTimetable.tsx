@@ -7,11 +7,12 @@ import { useAsync } from "@/hooks/useAsync";
 import { busApi, scheduleApi } from "@/services/busmate";
 import { errorMessage } from "@/lib/api";
 import { timeOfDay, tripEnds } from "@/lib/format";
-import type { Route, Schedule, TripDirection } from "@/types";
+import type { Route, Schedule, ServiceClass, TripDirection } from "@/types";
+import { SERVICE_CLASSES, busClassLabel } from "@/types";
 import { Switch } from "./ops";
 import { Badge, Button, Card, ErrorBox, Field, Input, Modal, Select, Skeleton, cn } from "./ui";
 
-type Form = { direction: TripDirection; time: string; bus_id: string; active: boolean };
+type Form = { direction: TripDirection; time: string; bus_id: string; active: boolean; service_class: ServiceClass; is_ac: boolean };
 
 /** "05:30:00" + 95 min -> "7:05 AM". */
 function addMinutes(t: string, minutes: number): string {
@@ -25,7 +26,7 @@ export function RouteTimetable({ route, isAdmin, totalMinutes }: { route: Route;
   const buses = useAsync(() => (isAdmin ? busApi.list().then((r) => r.buses) : Promise.resolve([])), [isAdmin]);
   const [editing, setEditing] = useState<Schedule | null>(null);
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<Form>({ direction: "UP", time: "", bus_id: "", active: true });
+  const [form, setForm] = useState<Form>({ direction: "UP", time: "", bus_id: "", active: true, service_class: "ORDINARY", is_ac: false });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<number | null>(null);
@@ -41,13 +42,15 @@ export function RouteTimetable({ route, isAdmin, totalMinutes }: { route: Route;
   function openNew(direction: TripDirection) {
     setEditing(null);
     const defaultBus = busOptions.find((b) => b.route_id === route.id);
-    setForm({ direction, time: "", bus_id: defaultBus ? String(defaultBus.id) : "", active: true });
+    setForm({ direction, time: "", bus_id: defaultBus ? String(defaultBus.id) : "", active: true,
+      service_class: (defaultBus?.service_class ?? "ORDINARY") as ServiceClass, is_ac: !!defaultBus?.is_ac });
     setError(null);
     setOpen(true);
   }
   function openEdit(s: Schedule) {
     setEditing(s);
-    setForm({ direction: s.direction, time: s.departure_time.slice(0, 5), bus_id: s.bus_id ? String(s.bus_id) : "", active: s.active });
+    setForm({ direction: s.direction, time: s.departure_time.slice(0, 5), bus_id: s.bus_id ? String(s.bus_id) : "", active: s.active,
+      service_class: (s.service_class ?? "ORDINARY") as ServiceClass, is_ac: !!s.is_ac });
     setError(null);
     setOpen(true);
   }
@@ -55,7 +58,8 @@ export function RouteTimetable({ route, isAdmin, totalMinutes }: { route: Route;
   async function save() {
     if (!/^\d{2}:\d{2}$/.test(form.time)) { setError("Enter the departure time."); return; }
     setSaving(true); setError(null);
-    const body = { direction: form.direction, departure_time: form.time, bus_id: form.bus_id ? Number(form.bus_id) : null, active: form.active };
+    const body = { direction: form.direction, departure_time: form.time, bus_id: form.bus_id ? Number(form.bus_id) : null, active: form.active,
+      service_class: form.service_class, is_ac: form.is_ac };
     try {
       if (editing) await scheduleApi.update(editing.id, body); else await scheduleApi.create(route.id, body);
       setOpen(false);
@@ -118,6 +122,7 @@ export function RouteTimetable({ route, isAdmin, totalMinutes }: { route: Route;
                         <span className="num w-[70px] shrink-0 font-semibold">{timeOfDay(s.departure_time)}</span>
                         <span className="min-w-0 flex-1 truncate">
                           {s.bus_number ?? <span className="text-muted">No bus</span>}
+                          <span className={cn("ml-1.5 text-xs font-semibold", s.is_ac ? "text-sky-600 dark:text-sky-400" : "text-muted")}> · {busClassLabel(s.service_class, s.is_ac)}</span>
                           {totalMinutes ? <span className="text-subtle text-xs"> · arrives ~{addMinutes(s.departure_time, totalMinutes)}</span> : null}
                         </span>
                         {!s.active && <Badge tone="slate">Off</Badge>}
@@ -158,6 +163,17 @@ export function RouteTimetable({ route, isAdmin, totalMinutes }: { route: Route;
               <option value="">No bus yet</option>
               {busOptions.map((b) => <option key={b.id} value={b.id}>{b.bus_number}{b.route_id === route.id ? "" : " (other route)"}</option>)}
             </Select>
+          </Field>
+          <Field label="Bus type" hint={busClassLabel(form.service_class, form.is_ac)}>
+            <div className="flex gap-2">
+              <Select value={form.service_class} onChange={(e: { target: { value: string } }) => setForm((f) => ({ ...f, service_class: e.target.value as ServiceClass }))}>
+                {SERVICE_CLASSES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+              </Select>
+              <Select value={form.is_ac ? "AC" : "NONAC"} onChange={(e: { target: { value: string } }) => setForm((f) => ({ ...f, is_ac: e.target.value === "AC" }))}>
+                <option value="NONAC">Non-AC</option>
+                <option value="AC">AC</option>
+              </Select>
+            </div>
           </Field>
           <div className="flex items-end justify-between gap-3 pb-2">
             <span className="text-[13px] font-medium">Active</span>

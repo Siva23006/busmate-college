@@ -19,7 +19,7 @@ The full "how it works" explanation is in **[HOW-IT-WORKS.md](HOW-IT-WORKS.md)**
 cd backend
 npm install
 npm run db:migrate                 # adds the government tables to your database
-npm run db:seed:govt               # 12 government routes (city + long distance), buses, crew, timetables
+npm run db:seed:govt               # TNSTC + SETC long-distance routes (200, 201, 831, 123, 137, 198, 460)
 npm run dev                        # http://localhost:4000
 
 # terminal 2 – admin dashboard
@@ -39,7 +39,7 @@ flutter run --dart-define=API_URL=http://<your-PC-IP>:4000
 
 # optional – a simulated bus driving Route 57 (needs ALLOW_SIMULATION=true in backend/.env)
 cd backend
-npm run simulate -- --id DEMO-DRV-01 --password Demo@12345 --bus "TN 01 AN 2011"   # Koyambedu -> Tirupati
+npm run simulate -- --id DEMO-DRV-01 --password Demo@12345 --bus "TN 23 N 2001"   # route 200 Tirupati -> Koyambedu
 #   add --direction DOWN for the return trip, --drop 60 to test low network
 ```
 
@@ -53,7 +53,7 @@ college data stays as it is. Put its connection string in `backend/.env` → `DA
 | Admin dashboard | demo.admin@busmate.local | Demo@12345 |
 | Crew app – test driver | DEMO-DRV-01 | Demo@12345 |
 | Crew app – test conductor | DEMO-CON-01 | Demo@12345 |
-| Crew app – route crew | D2011 (driver, route 201 bus 1), C2011 (conductor) – same pattern for every route and bus | Demo@12345 |
+| Crew app – route crew | D2001 (driver, route 200 bus 1), C2001 (conductor) – same pattern for every route and bus | Demo@12345 |
 | Passenger app | 9000000009 | Demo@12345 |
 
 ## Checks
@@ -61,7 +61,7 @@ college data stays as it is. Put its connection string in `backend/.env` → `DA
 ```powershell
 cd backend
 npm test                                   # 19 unit tests
-# end-to-end (61 checks) against an EMPTY test database:
+# end-to-end (65 checks) against an EMPTY test database:
 $env:DATABASE_URL="postgres://..."; node test/e2e/government.e2e.js
 ```
 

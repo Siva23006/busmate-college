@@ -132,6 +132,26 @@ class Crowd {
   }
 }
 
+/// What kind of bus runs: Ordinary / Express / Deluxe / Ultra Deluxe / Sleeper, AC or Non-AC.
+class BusClass {
+  BusClass({required this.serviceClass, required this.isAc, required this.label});
+  final String serviceClass;
+  final bool isAc;
+
+  /// e.g. "AC Sleeper", "Non-AC Ultra Deluxe", "Ordinary".
+  final String label;
+
+  static BusClass? fromJson(dynamic v) {
+    final j = asMap(v);
+    if (j == null) return null;
+    return BusClass(
+      serviceClass: (j['serviceClass'] ?? 'ORDINARY').toString(),
+      isAc: j['isAc'] == true,
+      label: (j['label'] ?? 'Ordinary').toString(),
+    );
+  }
+}
+
 /// One bus stop / bus stand near the passenger, with the buses coming there.
 class NearbyStop {
   NearbyStop({required this.name, required this.latitude, required this.longitude, required this.distanceMeters,
@@ -183,7 +203,8 @@ class NearbyBus {
 
 /// A timetable departure that will reach a nearby stop soon.
 class NearbyDeparture {
-  NearbyDeparture({this.routeNumber, this.routeName, this.direction, this.towards, this.atStop});
+  NearbyDeparture({this.routeNumber, this.routeName, this.direction, this.towards, this.atStop, this.busClass});
+  final BusClass? busClass;
   final String? routeNumber;
   final String? routeName;
   final String? direction;
@@ -196,6 +217,7 @@ class NearbyDeparture {
         direction: asString(j['direction']),
         towards: asString(j['towards']),
         atStop: asDate(j['atStop']),
+        busClass: BusClass.fromJson(j['busClass']),
       );
 }
 
@@ -371,7 +393,9 @@ class DriverMessage {
 /// liveBus from /passenger/* endpoints.
 class LiveBus {
   LiveBus({required this.id, required this.busNumber, this.busType, this.routeId, this.routeName, this.routeNumber, this.running = false,
-      this.tripId, this.direction, this.status, this.position, this.eta, this.crowd, this.message, this.isSimulation = false, this.etaToFrom});
+      this.tripId, this.direction, this.status, this.position, this.eta, this.crowd, this.message, this.isSimulation = false, this.etaToFrom,
+      this.busClass});
+  final BusClass? busClass;
   final int id;
   final String busNumber;
   final String? busType;
@@ -411,6 +435,7 @@ class LiveBus {
       message: DriverMessage.fromJson(j['message']),
       isSimulation: sim,
       etaToFrom: EtaToFrom.fromJson(j['etaToFrom']),
+      busClass: BusClass.fromJson(j['busClass']),
     );
   }
 }
@@ -480,7 +505,8 @@ class StopSuggestion {
 }
 
 class Departure {
-  Departure({this.scheduleId, this.departure, this.atStop, this.busId});
+  Departure({this.scheduleId, this.departure, this.atStop, this.busId, this.busClass});
+  final BusClass? busClass;
   final int? scheduleId;
   final DateTime? departure;
   final DateTime? atStop;
@@ -491,6 +517,7 @@ class Departure {
         departure: asDate(j['departure']),
         atStop: asDate(j['atStop']),
         busId: asInt(j['busId']),
+        busClass: BusClass.fromJson(j['busClass']),
       );
 }
 

@@ -14,6 +14,15 @@ const { stopsInTravelOrder } = require('../services/etaEngine');
 
 const norm = (s) => String(s || '').trim().toLowerCase();
 
+const CLASS_TEXT = { ORDINARY: 'Ordinary', EXPRESS: 'Express', DELUXE: 'Deluxe', ULTRA_DELUXE: 'Ultra Deluxe', SLEEPER: 'Sleeper' };
+/** "AC Sleeper", "Non-AC Ultra Deluxe", "Ordinary". */
+function classLabel(sc, ac) {
+  const c = CLASS_TEXT[sc] || 'Ordinary';
+  if (ac) return `AC ${c === 'Ordinary' ? 'Bus' : c}`;
+  return sc === 'ULTRA_DELUXE' || sc === 'SLEEPER' || sc === 'DELUXE' ? `Non-AC ${c}` : c;
+}
+const busClass = (sc, ac) => ({ serviceClass: sc || 'ORDINARY', isAc: !!ac, label: classLabel(sc, ac) });
+
 /** Live summary of one bus for passengers (position, ETA counted down in low network, crowd, last message). */
 async function liveBus(bus) {
   const active = !!bus.active_trip_id;
@@ -28,6 +37,7 @@ async function liveBus(bus) {
     id: Number(bus.id),
     busNumber: bus.bus_number,
     busType: bus.bus_type,
+    busClass: busClass(bus.current_service_class || bus.service_class, bus.current_is_ac ?? bus.is_ac),
     routeId: bus.active_trip_route_id || bus.route_id ? Number(bus.active_trip_route_id || bus.route_id) : null,
     routeName: bus.route_name,
     routeNumber: bus.route_number,
@@ -103,7 +113,7 @@ async function search(req, res) {
       .map((s) => {
         const dep = ops.zonedDateTime(day, s.departure_time);
         const atStop = offsetA != null ? new Date(dep.getTime() + offsetA * 60000) : dep;
-        return { scheduleId: Number(s.id), departure: dep, atStop, busId: s.bus_id ? Number(s.bus_id) : null };
+        return { scheduleId: Number(s.id), departure: dep, atStop, busId: s.bus_id ? Number(s.bus_id) : null, busClass: busClass(s.service_class, s.is_ac) };
       })
       .filter((s) => s.atStop.getTime() > now - 5 * 60000)
       .slice(0, 5);
@@ -190,6 +200,7 @@ async function nearby(req, res) {
         departures.push({
           routeId: Number(r.id), routeNumber: r.route_number, routeName: r.route_name, routeType: r.route_type, direction: sc.direction,
           towards: sc.direction === 'DOWN' ? first.stop_name : last.stop_name, departure: dep, atStop,
+          busClass: busClass(sc.service_class, sc.is_ac),
         });
       }
     }

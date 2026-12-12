@@ -27,6 +27,10 @@ export interface Bus {
   bus_number: string;
   registration_number: string | null;
   bus_type: BusType | null;
+  service_class?: ServiceClass | null;
+  is_ac?: boolean | null;
+  current_service_class?: ServiceClass | null;
+  current_is_ac?: boolean | null;
   /** Seated passengers. */
   seats: number | null;
   /** Seated + standing. */
@@ -103,7 +107,22 @@ export interface Route {
 }
 
 /** A timetable departure (GET /routes/:id/schedules). departure_time is "HH:MM:SS". */
+/** Bus type passengers see: Ordinary / Express / Deluxe / Ultra Deluxe / Sleeper (+ AC or Non-AC). */
+export type ServiceClass = "ORDINARY" | "EXPRESS" | "DELUXE" | "ULTRA_DELUXE" | "SLEEPER";
+export const SERVICE_CLASSES: { value: ServiceClass; label: string }[] = [
+  { value: "ORDINARY", label: "Ordinary" }, { value: "EXPRESS", label: "Express" }, { value: "DELUXE", label: "Deluxe" },
+  { value: "ULTRA_DELUXE", label: "Ultra Deluxe" }, { value: "SLEEPER", label: "Sleeper" },
+];
+/** "AC Sleeper", "Non-AC Ultra Deluxe", "Ordinary". */
+export function busClassLabel(sc: ServiceClass | string | null | undefined, ac: boolean | null | undefined): string {
+  const t = SERVICE_CLASSES.find((c) => c.value === sc)?.label ?? "Ordinary";
+  if (ac) return `AC ${t === "Ordinary" ? "Bus" : t}`;
+  return sc === "DELUXE" || sc === "ULTRA_DELUXE" || sc === "SLEEPER" ? `Non-AC ${t}` : t;
+}
+
 export interface Schedule {
+  service_class?: ServiceClass | null;
+  is_ac?: boolean | null;
   id: number;
   route_id: number;
   direction: TripDirection;

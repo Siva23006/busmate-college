@@ -4,7 +4,7 @@
 // Every trip it creates is flagged is_simulation and shown as "DEMO / SIMULATION".
 //
 // Usage:
-//   npm run simulate -- --id DEMO-DRV-01 --password Demo@12345 --bus "TN 01 AN 2011" [--direction DOWN]
+//   npm run simulate -- --id DEMO-DRV-01 --password Demo@12345 --bus "TN 23 N 2001" [--direction DOWN]
 //                       [--speedup 5] [--url http://localhost:4000]
 //   Extra flags: --poor-gps (sometimes sends bad accuracy)
 //                --drop 60  (go silent for 60 s midway, then send the stored points as one batch: low network)

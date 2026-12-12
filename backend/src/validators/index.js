@@ -38,6 +38,7 @@ const signup = z.object({
 
 // ---------- Buses ----------
 const busStatus = z.enum(['ACTIVE', 'INACTIVE', 'MAINTENANCE', 'OFFLINE']);
+const serviceClass = z.enum(['ORDINARY', 'EXPRESS', 'DELUXE', 'ULTRA_DELUXE', 'SLEEPER']);
 const busCreate = z.object({
   bus_number: text(50),
   registration_number: optText(50),
@@ -45,6 +46,8 @@ const busCreate = z.object({
   seats: z.coerce.number().int().min(5).max(120).optional(),
   capacity: z.coerce.number().int().positive().max(200).optional().nullable(),
   bus_type: z.enum(['TOWN', 'MOFUSSIL', 'EXPRESS', 'DELUXE', 'AC']).optional(),
+  service_class: serviceClass.optional(),
+  is_ac: z.boolean().optional(),
   depot: optText(100),
   status: busStatus.optional(),
   driver_id: optionalId,
@@ -130,6 +133,8 @@ const dutyStart = z.object({
   routeId: id.optional(),
   direction: direction.default('UP'),
   simulation: z.boolean().optional(),
+  serviceClass: serviceClass.optional(),
+  isAc: z.boolean().optional(),
 }).refine((v) => v.busId || v.busNumber, { message: 'Enter the bus number' });
 const ticketType = z.enum(['REGULAR', 'CONCESSION', 'PASS', 'LUGGAGE', 'FREE']);
 const tickets = z.object({
@@ -210,12 +215,16 @@ const scheduleCreate = z.object({
   departure_time: hhmm2,
   bus_id: optionalId,
   active: z.boolean().optional(),
+  service_class: serviceClass.nullable().optional(),
+  is_ac: z.boolean().nullable().optional(),
 });
 const scheduleUpdate = z.object({
   direction: direction.optional(),
   departure_time: hhmm2.optional(),
   bus_id: optionalId,
   active: z.boolean().optional(),
+  service_class: serviceClass.nullable().optional(),
+  is_ac: z.boolean().nullable().optional(),
 });
 
 const location = z.object({

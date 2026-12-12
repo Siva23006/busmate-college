@@ -94,7 +94,8 @@ class _HomeScreenState extends State<HomeScreen> {
                 ListTile(
                   leading: RouteBadge(b.routeNumber),
                   title: Text(b.busNumber),
-                  subtitle: Text('${b.routeName ?? busTypeText(b.busType)} · ${b.running ? 'Running now' : 'Not running'}'),
+                  subtitle: Text('${b.busClass?.label ?? busTypeText(b.busType)} · ${b.routeName ?? ''} · ${b.running ? 'Running now' : 'Not running'}',
+                      maxLines: 2, overflow: TextOverflow.ellipsis),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => Navigator.pop(c, b.id),
                 ),

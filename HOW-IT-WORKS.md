@@ -77,27 +77,27 @@ open. If the phone restarts the service, saved points are not lost – they are 
 - **Lost & Found:** passenger reports bus + date + item; the depot updates the status and the
   passenger gets a notification.
 
-## 7. Routes in the system
+## 7. Routes in the system (TNSTC and SETC only)
 
-| Route | From → To | Type |
+| Route | From → To (via) | Operator |
 |---|---|---|
-| 57 | Redhills → Broadway | City |
-| 21G | Broadway → Tambaram | City |
-| 70 | Koyambedu (CMBT) → Tambaram | City |
-| 102 | Broadway → Kelambakkam (OMR) | City |
-| 201 | Koyambedu (CMBT) → Tirupati | Long distance |
-| 157 | Koyambedu (CMBT) → Vellore | Long distance |
-| 831 | Koyambedu (CMBT) → Bengaluru | Long distance (AC) |
-| 188 | Kilambakkam (KCBT) → Puducherry | Long distance |
-| 123 | Kilambakkam (KCBT) → Tiruchirappalli | Long distance |
-| 137 | Kilambakkam (KCBT) → Madurai | Long distance (AC) |
-| 309 | Kilambakkam (KCBT) → Salem | Long distance |
-| 460 | Salem → Coimbatore | Long distance |
+| 200 | Tirupati → Koyambedu (Renigunta, Srikalahasti, Tada, **Gummidipoondi**, Red Hills, Madhavaram) | TNSTC |
+| 201 | Koyambedu → Tirupati (Poonamallee, Thiruvallur, Tiruttani, Nagari, Puttur) | TNSTC |
+| 831 | Koyambedu → Bengaluru (Vellore, Krishnagiri, Hosur) | SETC |
+| 123 | Kilambakkam → Tiruchirappalli (Melmaruvathur, Tindivanam, Viluppuram) | SETC |
+| 137 | Kilambakkam → Madurai (via Trichy, Melur) | SETC |
+| 198 | Kilambakkam → Nagercoil (via Trichy, Madurai, Tirunelveli) | SETC |
+| 460 | Kilambakkam → Coimbatore (via Attur, Salem) | SETC |
 
-Every route runs both ways (UP = as listed, DOWN = back, e.g. Tirupati → Koyambedu) with its own
-timetable. Route numbers and times are a starting set: change them in **Routes → (route) → Timetable**
-or **Settings → Routes and timings**. To reload this set: `npm run db:seed:govt` (it replaces all
-routes, buses, crew and trips, and keeps admin logins).
+Every route runs both ways with its own timetable (route 200 DOWN = Koyambedu → Tirupati).
+Departure times come from published TNSTC / SETC timetables; where only one direction was published
+the return trips follow the same pattern, so check them against the depot's official timetable.
+
+**Bus type.** Each departure says what runs (Ordinary, Express, Deluxe, Ultra Deluxe or Sleeper, AC or
+Non-AC). At duty start the driver confirms or changes it (4 · Bus type). Passengers see it on every
+bus and timetable entry, for example "AC Sleeper" or "Non-AC Ultra Deluxe".
+
+To reload this network: `npm run db:seed:govt` (replaces all routes, buses, crew and trips; admin logins stay).
 
 ## 8. Admin dashboard pages
 

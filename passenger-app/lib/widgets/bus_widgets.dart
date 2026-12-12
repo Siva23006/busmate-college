@@ -18,10 +18,12 @@ class RouteBadge extends StatelessWidget {
     return Container(
       constraints: BoxConstraints(minWidth: large ? 48 : 40),
       padding: EdgeInsets.symmetric(horizontal: large ? 10 : 8, vertical: large ? 8 : 6),
-      alignment: Alignment.center,
+      // No `alignment` here: with it a Container grows to all the width it is offered
+      // (a ListTile's leading slot), which squeezed the title into one letter per line.
       decoration: BoxDecoration(color: BrandColors.amber, borderRadius: BorderRadius.circular(large ? 12 : 10)),
       child: Text(text,
           maxLines: 1,
+          textAlign: TextAlign.center,
           style: TextStyle(color: BrandColors.ink, fontSize: large ? 17 : 14.5, fontWeight: FontWeight.w900, letterSpacing: 0.3)),
     );
   }
@@ -70,6 +72,29 @@ class CrowdChip extends StatelessWidget {
         const SizedBox(width: 5),
         Text(c.percent != null ? '${c.percent}% · ${crowdText(c.level, c.levelText)}' : crowdText(c.level, c.levelText),
             style: TextStyle(color: color, fontSize: large ? 12.5 : 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.2)),
+      ]),
+    );
+  }
+}
+
+/// "AC Sleeper" / "Non-AC Ultra Deluxe" / "Ordinary" tag (snowflake for AC).
+class BusClassChip extends StatelessWidget {
+  const BusClassChip({super.key, required this.busClass, this.large = false});
+  final BusClass? busClass;
+  final bool large;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = busClass;
+    if (c == null) return const SizedBox.shrink();
+    final color = c.isAc ? const Color(0xFF0284C7) : const Color(0xFF6D28D9);
+    return Container(
+      padding: EdgeInsets.symmetric(horizontal: large ? 10 : 7, vertical: large ? 5 : 3),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(999)),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(c.isAc ? Icons.ac_unit_rounded : Icons.airline_seat_recline_normal_rounded, size: large ? 14 : 12, color: color),
+        const SizedBox(width: 4),
+        Text(c.label, style: TextStyle(color: color, fontSize: large ? 12.5 : 11.5, fontWeight: FontWeight.w800)),
       ]),
     );
   }

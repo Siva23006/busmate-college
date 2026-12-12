@@ -143,8 +143,15 @@ class _TrackScreenState extends State<TrackScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12.5, color: pal.muted, fontWeight: FontWeight.w600),
               ),
-              Text('${busTypeText(bus.busType)}${bus.routeName != null ? ' · ${bus.routeName}' : ''}',
-                  maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: pal.muted)),
+              const SizedBox(height: 4),
+              Row(children: [
+                BusClassChip(busClass: bus.busClass),
+                if (bus.busClass != null) const SizedBox(width: 6),
+                Flexible(
+                  child: Text(bus.routeName ?? '',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: pal.muted)),
+                ),
+              ]),
             ]),
           ),
         ]),
