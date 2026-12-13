@@ -239,7 +239,7 @@ class TripProvider extends ChangeNotifier {
 
   /// Checks GPS / permission first, then starts (or joins) the duty on the server, then tracking.
   Future<DutyStartResult> startDuty(
-      {int? busId, required String busNumber, required String direction, int? routeId, String? serviceClass, bool? isAc}) async {
+      {int? busId, required String busNumber, required String direction, int? routeId, String? serviceClass, bool? isAc, String? photo}) async {
     await LocationTracker.ensureReady();
     _starting = true;
     try {
@@ -249,6 +249,7 @@ class TripProvider extends ChangeNotifier {
         if (routeId != null) 'routeId': routeId,
         if (serviceClass != null) 'serviceClass': serviceClass,
         if (isAc != null) 'isAc': isAc,
+        if (photo != null) 'photo': photo,
       });
       _clearParking();
       final trip = Trip.fromJson(res['trip'] as Map<String, dynamic>);

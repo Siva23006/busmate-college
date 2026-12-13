@@ -10,6 +10,7 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../core/api_client.dart';
 import '../core/config.dart';
 import '../models/models.dart';
+import '../models/timetable.dart';
 import '../services/location_service.dart';
 
 /// Live state of one bus the passenger is looking at (their alert bus, or one opened from search).
@@ -667,6 +668,18 @@ class PassengerProvider extends ChangeNotifier {
     }).query;
     final res = await api.get('/passenger/search?$query');
     return ((res['results'] as List?) ?? const []).whereType<Map>().map((r) => SearchResult.fromJson(Map<String, dynamic>.from(r))).toList();
+  }
+
+  /// Every route (for "All routes & timings").
+  Future<List<RouteSummary>> routes() async {
+    final res = await api.get('/passenger/routes');
+    return ((res['routes'] as List?) ?? const []).whereType<Map>().map((r) => RouteSummary.fromJson(Map<String, dynamic>.from(r))).toList();
+  }
+
+  /// All of today's departures of a route in one direction, with stop times and live status.
+  Future<Timetable> timetable(int routeId, String direction) async {
+    final res = await api.get('/passenger/routes/$routeId/timetable?direction=$direction');
+    return Timetable.fromJson(res);
   }
 
   /// Bus stops / stands near a position, with the buses coming there and the next departures.

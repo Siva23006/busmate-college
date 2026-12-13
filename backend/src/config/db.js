@@ -9,7 +9,7 @@ types.setTypeParser(1082, (v) => v);
 const pool = new Pool({
   connectionString: env.DATABASE_URL,
   ssl: env.DATABASE_SSL === 'true' ? { rejectUnauthorized: false } : false,
-  max: 10,
+  max: env.DB_POOL_MAX, // Neon's pooled endpoint (-pooler) accepts many more; 20 covers a morning rush of duty starts
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 10000,
 });

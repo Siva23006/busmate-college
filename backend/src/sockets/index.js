@@ -11,7 +11,7 @@
 //   notification:new, admin:alert, admin:sos, ops:event, bus:parking, lost:new
 const { Server } = require('socket.io');
 const env = require('../config/env');
-const { verifyToken } = require('../middleware/auth');
+const { authenticate } = require('../middleware/auth');
 const v = require('../validators');
 const realtime = require('../services/realtime');
 const trackingService = require('../services/trackingService');
@@ -53,12 +53,10 @@ function initSockets(httpServer) {
 
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token || (socket.handshake.headers.authorization || '').replace(/^Bearer /, '');
-    try {
-      socket.user = verifyToken(token);
-      next();
-    } catch (err) {
-      next(new Error(err.code === 'TOKEN_EXPIRED' ? 'TOKEN_EXPIRED' : 'UNAUTHORIZED'));
-    }
+    authenticate(token).then(
+      (user) => { socket.user = user; next(); },
+      (err) => next(new Error(err.code === 'TOKEN_EXPIRED' ? 'TOKEN_EXPIRED' : 'UNAUTHORIZED')),
+    );
   });
 
   io.on('connection', (socket) => {

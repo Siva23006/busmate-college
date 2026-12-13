@@ -266,6 +266,7 @@ async function teamUpdate(req, res) {
   await userModel.update(id, {
     name, phone, is_active: isActive,
     password_hash: password ? await bcrypt.hash(password, 12) : undefined,
+    token_version_bump: password ? true : undefined,
   });
   if (role) await db.query('UPDATE users SET role = $2 WHERE id = $1', [id, role]);
   fbAuth.syncAfterAdminSave(id, password);

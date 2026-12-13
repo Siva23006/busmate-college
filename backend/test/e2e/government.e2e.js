@@ -97,10 +97,17 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   // Passenger waits at Puzhal (alert set before the bus starts); 10-minute "bus coming" alert.
   const w = await call('POST', '/passenger/watch', pax, { busId: bus.id, boardingStopId: S.Puzhal.id, destinationStopId: S.Perambur.id, alertMinutes: 10, alertKm: 2 });
   ok(w.status === 201 && !w.body.watch.trip_id, 'passenger sets alert before the bus starts: waiting at Puzhal, getting down at Perambur');
-  const duty = await call('POST', '/crew/duty/start', dTok, { busNumber: 'tn-01-n-1234', direction: 'UP', serviceClass: 'ULTRA_DELUXE', isAc: true });
+  const FACE = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDVoooriO8//9k='; // tiny JPEG standing in for the driver's selfie
+  const notJpeg = await call('POST', '/crew/duty/start', dTok, { busNumber: 'tn-01-n-1234', direction: 'UP', photo: 'iVBORw0KGgoAAAANSUhEUg==' });
+  ok(notJpeg.status === 400, 'duty start refuses a photo that is not a JPEG');
+  const duty = await call('POST', '/crew/duty/start', dTok, { busNumber: 'tn-01-n-1234', direction: 'UP', serviceClass: 'ULTRA_DELUXE', isAc: true, photo: FACE });
   ok(duty.status === 201 && duty.body.trip.status === 'ACTIVE' && duty.body.trip.schedule_id, 'driver starts duty by bus number; matched to the timetable departure');
   const trip = duty.body.trip;
   const join = await call('POST', '/crew/duty/start', cTok.token, { busNumber: 'TN01N1234' });
+  const photos = await call('GET', `/trips/${duty.body.trip.id}/photos`, admin);
+  ok(photos.status === 200 && photos.body.photos.length === 1 && photos.body.photos[0].dataUrl.startsWith('data:image/jpeg;base64,/9j/'),
+    "the depot sees the driver's face photo from duty start");
+  ok((await call('GET', `/trips/${duty.body.trip.id}/photos`, pax)).status === 403, 'passengers cannot see crew photos');
   ok(duty.body.trip.service_class === 'ULTRA_DELUXE' && duty.body.trip.is_ac === true, 'driver picks the bus type at duty start: AC Ultra Deluxe');
   const cls = await call('GET', `/passenger/bus/${duty.body.trip.bus_id}`, pax);
   ok(cls.body.bus.busClass && cls.body.bus.busClass.label === 'AC Ultra Deluxe', 'passenger sees "AC Ultra Deluxe"', JSON.stringify(cls.body.bus.busClass));
@@ -153,6 +160,17 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   ok(full.body.crowd.level === 'FULL', 'conductor taps "100%": Full');
   await call('POST', '/crew/crowd-level', cTok.token, { tripId: trip.id, percent: 30 });
 
+  // All-day timetable ("Where is my Train"): every departure with times at each stop, live status for this bus.
+  const rl = await call('GET', '/passenger/routes', pax);
+  ok(rl.status === 200 && rl.body.routes.some((x) => x.id === route.id && x.departures.UP >= 1), 'route list shows the route with its departures');
+  const tt = await call('GET', `/passenger/routes/${route.id}/timetable?direction=UP`, pax);
+  ok(tt.status === 200 && tt.body.stops.length === 5 && tt.body.stops[0].minutes === 0 && tt.body.departures.length >= 1, 'timetable lists departures and stop times', JSON.stringify(tt.body.stops && tt.body.stops.map((x) => x.minutes)));
+  const runningDep = tt.body.departures && tt.body.departures.find((x) => x.status === 'RUNNING');
+  ok(runningDep && runningDep.live && runningDep.live.busId === bus.id && runningDep.live.nextStop && typeof runningDep.live.lateMinutes === 'number',
+    'timetable shows the running bus with its next stop and minutes late', runningDep && JSON.stringify({ next: runningDep.live.nextStop, late: runningDep.live.lateMinutes }));
+  const ttDown = await call('GET', `/passenger/routes/${route.id}/timetable?direction=DOWN`, pax);
+  ok(ttDown.status === 200 && ttDown.body.from === tt.body.to && ttDown.body.stops[ttDown.body.stops.length - 1].minutes === tt.body.route.minutes, 'return direction runs the other way');
+
   // "Buses near me": standing near Perambur, the bus is coming with an ETA; timetable listed.
   const near = await call('GET', '/passenger/nearby?lat=13.1603&lng=80.2004', pax);
   const n0s = near.body.stops && near.body.stops[0];
@@ -160,6 +178,7 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   ok(n0s && n0s.buses.some((x) => x.id === bus.id && x.etaToStop && x.etaToStop.seconds > 0 && x.towards === 'Broadway' && x.crowd.percent === 30),
     'nearby: bus coming to Perambur towards Broadway, with ETA and crowd', JSON.stringify(n0s && n0s.buses.map((x) => [x.busNumber, x.towards, x.etaToStop])));
   for (let lat = 13.143; lat <= 13.1435; lat += 0.003) r = await send(lat);
+  await new Promise((res) => setTimeout(res, 600)); // notifications are written in the background
   const alarm = await q(`SELECT title FROM notifications WHERE type = 'STOP_ALERT'`);
   ok(alarm.length === 1, 'stop alarm rings ~2 km before Perambur', alarm[0] && alarm[0].title);
 
@@ -257,6 +276,32 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   ok((await call('GET', '/passengers', pax)).status === 403, 'passenger cannot open admin lists');
   ok((await call('POST', '/crew/tickets', pax, { tripId: trip.id, tickets: [{ clientId: 'x0000001' }] })).status === 403, 'passenger cannot issue tickets');
   ok((await call('POST', '/passenger/watch', dTok, { busId: bus.id, boardingStopId: S.Puzhal.id })).status === 403, 'crew cannot use passenger alerts');
+
+  // ---------- Security and validation ----------
+  const weak = await call('POST', '/auth/signup', null, { name: 'Weak', phone: '9840099999', email: 'weak@mail.test', password: 'aaaaaaaa' });
+  ok(weak.status === 400, 'sign-up refuses a weak password (no number)');
+  const badPhone = await call('POST', '/auth/signup', null, { name: 'Bad', phone: '12345', email: 'bad@mail.test', password: 'Good@1234' });
+  ok(badPhone.status === 400, 'sign-up refuses an invalid mobile number');
+  const busesPax = await call('GET', '/buses', pax);
+  ok(busesPax.status === 200 && busesPax.body.buses.every((b) => !('driver_phone' in b) && !('parking_latitude' in b)),
+    'passengers do not get crew phone numbers or depot parking from the bus list');
+  const busesAdmin = await call('GET', '/buses', admin);
+  ok(busesAdmin.body.buses.some((b) => 'driver_phone' in b), 'the depot still sees crew phone numbers');
+  const forged = await call('GET', '/passenger/home', pax.replace(/.$/, (c) => (c === 'A' ? 'B' : 'A')));
+  ok(forged.status === 401, 'a tampered login token is rejected');
+  const injection = await call('GET', `/passenger/stops?q=${encodeURIComponent("' OR 1=1 --")}`, pax);
+  ok(injection.status === 200 && Array.isArray(injection.body.stops) && injection.body.stops.length === 0, 'SQL-like search text is treated as plain text');
+  const tooBig = await call('POST', '/lost-items', pax, { busNumber: 'x', item: 'a'.repeat(5000) });
+  ok(tooBig.status === 400, 'over-long input is refused');
+  // The depot disables Priya's account: her existing login stops working at once.
+  const priyaTok = su.body.token;
+  ok((await call('GET', '/passenger/home', priyaTok)).status === 200, 'Priya is logged in');
+  const disable = await call('PUT', `/passengers/${su.body.user.id}`, admin, { is_active: false });
+  ok(disable.status === 200, 'depot disables an account');
+  const after = await call('GET', '/passenger/home', priyaTok);
+  ok(after.status === 401 && after.body.error.code === 'SESSION_ENDED', 'a disabled account is logged out immediately', after.body.error && after.body.error.code);
+  const relog = await call('POST', '/auth/login', null, { identifier: '9840012345', password: 'Priya@1234' });
+  ok(relog.status === 403, 'and cannot log in again');
 
   server.close();
   await db.pool.end();

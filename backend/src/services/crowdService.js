@@ -74,6 +74,7 @@ async function current(tripId) {
 }
 
 async function publish(tripId, state = null) {
+  require('../utils/cache').clear(`crowd:${tripId}`);
   const crowd = await current(tripId);
   if (!crowd) return null;
   if (crowd.onboard > (state && state.crowd ? state.crowd.peak : 0)) {

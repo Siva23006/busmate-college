@@ -15,13 +15,21 @@ const realtime = require('../services/realtime');
 const idOf = (req) => req.valid.params.id;
 
 // ---------------- Buses ----------------
+const isStaff = (req) => req.user && ['ADMIN', 'TRANSPORT'].includes(req.user.role);
+// Passengers and crew see the bus, not the crew's phone numbers or depot parking details.
+const PRIVATE_BUS = ['driver_phone', 'driver_id', 'parking_latitude', 'parking_longitude', 'parking_radius', 'parking_state', 'parking_name'];
+const publicBus = (b) => Object.fromEntries(Object.entries(b).filter(([k]) => !PRIVATE_BUS.includes(k)));
+
 const buses = {
-  async list(_req, res) { res.json({ buses: await busModel.list() }); },
+  async list(req, res) {
+    const list = await busModel.list();
+    res.json({ buses: isStaff(req) ? list : list.map(publicBus) });
+  },
   async get(req, res) {
     const bus = await busModel.findById(idOf(req));
     if (!bus) throw AppError.notFound('Bus');
     const route = bus.route_id ? await routeModel.findById(bus.route_id) : null;
-    res.json({ bus, route });
+    res.json({ bus: isStaff(req) ? bus : publicBus(bus), route });
   },
   async create(req, res) { res.status(201).json({ bus: await busModel.create(req.valid.body) }); },
   async update(req, res) {
@@ -159,7 +167,10 @@ const drivers = {
     if (!driver) throw AppError.notFound('Crew member');
     const data = req.valid.body;
     const userData = { name: data.name, email: data.email, phone: data.phone };
-    if (data.password) userData.password_hash = await bcrypt.hash(data.password, 12);
+    if (data.password) {
+      userData.password_hash = await bcrypt.hash(data.password, 12);
+      userData.token_version_bump = true; // the old login on that phone stops working
+    }
     if (data.status) userData.is_active = data.status === 'ACTIVE';
     await db.withTransaction(async (client) => {
       await userModel.update(driver.user_id, userData, client);

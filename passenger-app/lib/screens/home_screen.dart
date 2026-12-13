@@ -12,6 +12,7 @@ import '../widgets/common.dart';
 import '../widgets/trip_actions.dart';
 import 'main_shell.dart';
 import 'nearby_screen.dart';
+import 'routes_screen.dart';
 import 'search_results_screen.dart';
 import 'stop_picker_screen.dart';
 import 'track_screen.dart';
@@ -180,6 +181,29 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             const SizedBox(height: 16),
+
+            // ---------- All routes & timings ----------
+            FadeSlideIn(
+              index: 3,
+              child: BmCard(
+                onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const RoutesScreen())),
+                padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
+                child: Row(children: [
+                  const IconTile(icon: Icons.schedule_rounded, color: BrandColors.indigo),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('All routes & timings', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: pal.text)),
+                      const SizedBox(height: 2),
+                      Text('Every bus of the day, first to last, with live running status',
+                          style: TextStyle(fontSize: 12.5, color: pal.muted)),
+                    ]),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: pal.muted),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 12),
 
             // ---------- Near me ----------
             FadeSlideIn(

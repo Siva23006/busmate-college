@@ -13,6 +13,15 @@ const realtime = require('../services/realtime');
 const { stopsInTravelOrder } = require('../services/etaEngine');
 
 const norm = (s) => String(s || '').trim().toLowerCase();
+const cache = require('../utils/cache');
+
+// Shared, short-lived copies of what every passenger screen needs (see utils/cache.js).
+const net = {
+  routes: () => cache.memo('net:routes', 30000, () => routeModel.list()),
+  stops: () => cache.memo('net:stops', 30000, () => routeModel.listStops()),
+  schedules: () => cache.memo('net:schedules', 30000, async () => (await db.query('SELECT * FROM route_schedules WHERE active ORDER BY departure_time')).rows),
+  buses: () => cache.memo('buses', 2000, () => busModel.list()),
+};
 
 const CLASS_TEXT = { ORDINARY: 'Ordinary', EXPRESS: 'Express', DELUXE: 'Deluxe', ULTRA_DELUXE: 'Ultra Deluxe', SLEEPER: 'Sleeper' };
 /** "AC Sleeper", "Non-AC Ultra Deluxe", "Ordinary". */
@@ -27,11 +36,11 @@ const busClass = (sc, ac) => ({ serviceClass: sc || 'ORDINARY', isAc: !!ac, labe
 async function liveBus(bus) {
   const active = !!bus.active_trip_id;
   const eta = active ? trackingService.getPassengerEta(bus.id, bus.location_received_at) : null;
-  const crowd = active ? await crowdService.current(bus.active_trip_id) : null;
+  const crowd = active ? await cache.memo(`crowd:${bus.active_trip_id}`, 3000, () => crowdService.current(bus.active_trip_id)) : null;
   const { rows: msg } = active
-    ? await db.query(
+    ? await cache.memo(`msg:${bus.active_trip_id}`, 5000, () => db.query(
       `SELECT kind, minutes, message, created_at FROM trip_messages
-        WHERE trip_id = $1 AND kind <> 'SOS' ORDER BY created_at DESC LIMIT 1`, [bus.active_trip_id])
+        WHERE trip_id = $1 AND kind <> 'SOS' ORDER BY created_at DESC LIMIT 1`, [bus.active_trip_id]))
     : { rows: [] };
   return {
     id: Number(bus.id),
@@ -82,11 +91,11 @@ async function stops(req, res) {
  */
 async function search(req, res) {
   const { from, to } = req.valid.query;
-  const allStops = await routeModel.listStops();
-  const routes = (await routeModel.list()).filter((r) => r.active);
-  const buses = await busModel.list();
+  const allStops = await net.stops();
+  const routes = (await net.routes()).filter((r) => r.active);
+  const buses = await net.buses();
   const day = ops.dayIn();
-  const { rows: schedules } = await db.query('SELECT * FROM route_schedules WHERE active ORDER BY departure_time');
+  const schedules = await net.schedules();
   const results = [];
   for (const r of routes) {
     const rs = allStops.filter((s) => String(s.route_id) === String(r.id));
@@ -147,8 +156,8 @@ function meters(aLat, aLng, bLat, bLng) {
  */
 async function nearby(req, res) {
   const { lat, lng, radius } = req.valid.query;
-  const allStops = await routeModel.listStops();
-  const routes = new Map((await routeModel.list()).filter((r) => r.active).map((r) => [String(r.id), r]));
+  const allStops = await net.stops();
+  const routes = new Map((await net.routes()).filter((r) => r.active).map((r) => [String(r.id), r]));
   const byName = new Map();
   for (const s of allStops) {
     if (!routes.has(String(s.route_id))) continue;
@@ -163,11 +172,13 @@ async function nearby(req, res) {
   const within = list.filter((e) => e.distance <= radius);
   list = (within.length ? within : list).slice(0, within.length ? 6 : 3);
 
-  const buses = (await busModel.list()).filter((b) => b.active_trip_id);
+  // Only the buses running on routes that serve these stops.
+  const nearRoutes = new Set(list.flatMap((e) => e.stops.map((s) => String(s.route_id))));
+  const buses = (await net.buses()).filter((b) => b.active_trip_id && nearRoutes.has(String(b.active_trip_route_id)));
   const live = new Map();
-  for (const b of buses) live.set(String(b.id), await liveBus(b));
+  await Promise.all(buses.map(async (b) => live.set(String(b.id), await liveBus(b))));
   const day = ops.dayIn();
-  const { rows: schedules } = await db.query('SELECT * FROM route_schedules WHERE active ORDER BY departure_time');
+  const schedules = await net.schedules();
   const now = Date.now();
 
   const out = list.map((e) => {
@@ -364,7 +375,107 @@ async function publicShare(req, res) {
   });
 }
 
+// ---------------- All-day timetable (like "Where is my Train") ----------------
+
+/** GET /passenger/routes : every active route with its two directions and today's departure counts. */
+async function routesList(_req, res) {
+  const [routes, stops, schedules] = await Promise.all([net.routes(), net.stops(), net.schedules()]);
+  const out = routes.filter((r) => r.active).map((r) => {
+    const rs = stops.filter((s) => String(s.route_id) === String(r.id)).sort((a, b) => a.stop_order - b.stop_order);
+    const sc = schedules.filter((x) => String(x.route_id) === String(r.id));
+    const total = Math.max(0, ...rs.map((s) => Number(s.minutes_from_start) || 0));
+    return {
+      id: Number(r.id), number: r.route_number, name: r.route_name, type: r.route_type,
+      operator: /SETC/i.test(r.description || '') ? 'SETC' : 'TNSTC',
+      first: rs[0] ? rs[0].stop_name : r.start_location, last: rs.length ? rs[rs.length - 1].stop_name : r.destination,
+      stops: rs.length, minutes: total,
+      departures: { UP: sc.filter((x) => x.direction === 'UP').length, DOWN: sc.filter((x) => x.direction === 'DOWN').length },
+    };
+  }).sort((a, b) => String(a.number).localeCompare(String(b.number), 'en', { numeric: true }));
+  res.json({ routes: out });
+}
+
+/**
+ * GET /passenger/routes/:id/timetable?direction=UP|DOWN : every departure of the day (first to last),
+ * each with the time at every stop and, for today's buses, the live status:
+ *   SCHEDULED (not yet due) · RUNNING (with minutes late / early and where it is) · ARRIVED · NO_LIVE (due, but no app signal)
+ */
+async function timetable(req, res) {
+  const routeId = String(req.valid.params.id);
+  const direction = req.valid.query.direction;
+  const [routes, stops, schedules] = await Promise.all([net.routes(), net.stops(), net.schedules()]);
+  const route = routes.find((r) => String(r.id) === routeId && r.active);
+  if (!route) throw AppError.notFound('Route');
+  const rs = stops.filter((s) => String(s.route_id) === routeId).sort((a, b) => a.stop_order - b.stop_order);
+  const total = Math.max(0, ...rs.map((s) => Number(s.minutes_from_start) || 0));
+  const ordered = direction === 'DOWN' ? [...rs].reverse() : rs;
+  const offset = (s) => (s.minutes_from_start == null ? null
+    : direction === 'DOWN' ? total - Number(s.minutes_from_start) : Number(s.minutes_from_start));
+
+  const day = ops.dayIn();
+  const { rows: trips } = await db.query(
+    `SELECT t.id, t.schedule_id, t.status, t.bus_id, t.start_time, t.end_time, b.bus_number
+       FROM trips t JOIN buses b ON b.id = t.bus_id
+      WHERE t.route_id = $1 AND t.direction = $2 AND t.trip_date = $3 AND t.schedule_id IS NOT NULL`,
+    [routeId, direction, day]);
+  const tripBySchedule = new Map(trips.map((t) => [String(t.schedule_id), t]));
+  const buses = await net.buses();
+  const busNo = new Map(buses.map((b) => [String(b.id), b.bus_number]));
+  const now = Date.now();
+
+  const departures = [];
+  for (const sc of schedules.filter((x) => String(x.route_id) === routeId && x.direction === direction)) {
+    const dep = ops.zonedDateTime(day, sc.departure_time);
+    const arrive = new Date(dep.getTime() + total * 60000);
+    const t = tripBySchedule.get(String(sc.id));
+    let status = 'SCHEDULED';
+    let live = null;
+    if (t && t.status === 'ACTIVE') {
+      status = 'RUNNING';
+      const bus = buses.find((b) => String(b.id) === String(t.bus_id));
+      const info = bus ? await liveBus(bus) : null;
+      const next = info && info.eta && info.eta.stops.find((x) => !x.passed);
+      let lateMinutes = null;
+      if (next) {
+        const st = ordered.find((s) => String(s.id) === String(next.stopId));
+        if (st && offset(st) != null) {
+          const planned = dep.getTime() + offset(st) * 60000;
+          lateMinutes = Math.round((new Date(next.expectedAt).getTime() - planned) / 60000);
+        }
+      }
+      live = {
+        busId: Number(t.bus_id), tripId: Number(t.id),
+        nextStopId: next ? Number(next.stopId) : null, nextStop: next ? next.stopName : null,
+        passedStopIds: info && info.eta ? info.eta.stops.filter((x) => x.passed).map((x) => Number(x.stopId)) : [],
+        expected: info && info.eta ? Object.fromEntries(info.eta.stops.filter((x) => !x.passed).map((x) => [x.stopId, x.expectedAt])) : {},
+        lateMinutes, estimated: !!(info && info.eta && info.eta.estimated),
+        crowd: info && info.crowd ? { percent: info.crowd.percent, levelText: info.crowd.levelText, level: info.crowd.level } : null,
+        busClass: info ? info.busClass : null,
+      };
+    } else if (t && t.status === 'COMPLETED') {
+      status = 'ARRIVED';
+    } else if (now > dep.getTime() + 10 * 60000) {
+      status = now > arrive.getTime() ? 'DONE' : 'NO_LIVE';
+    }
+    departures.push({
+      scheduleId: Number(sc.id), departure: dep, arrival: arrive, time: String(sc.departure_time).slice(0, 5),
+      busNumber: t ? t.bus_number : (sc.bus_id ? busNo.get(String(sc.bus_id)) || null : null),
+      busClass: (live && live.busClass) || busClass(sc.service_class, sc.is_ac),
+      status, live,
+    });
+  }
+  departures.sort((a, b) => a.departure - b.departure);
+  res.json({
+    route: { id: Number(route.id), number: route.route_number, name: route.route_name, minutes: total },
+    direction, from: ordered[0] ? ordered[0].stop_name : null, to: ordered.length ? ordered[ordered.length - 1].stop_name : null,
+    stops: ordered.map((s) => ({ id: Number(s.id), name: s.stop_name, minutes: offset(s) })),
+    departures,
+  });
+}
+
 module.exports = {
+  routesList,
+  timetable,
   nearby,
   stops, search, bus, busByNumber, home, createWatch, updateWatch, endWatch, shareWatch, sos, location,
   reportLost, myLost, lostList, lostUpdate, publicShare, liveBus,

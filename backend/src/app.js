@@ -16,9 +16,20 @@ app.use(cors({
   origin: (origin, cb) => cb(null, !origin || env.corsOrigins.includes(origin)),
   credentials: true,
 }));
+app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 app.use(morgan(env.isProd ? 'combined' : 'dev'));
-app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 600, standardHeaders: true, legacyHeaders: false }));
+// Rate limits. Many phones share one IP on Indian mobile networks (carrier NAT), so signed-in
+// requests are counted per user; anonymous ones per IP.
+const jwt = require('jsonwebtoken');
+const userKey = (req) => {
+  const token = (req.headers.authorization || '').split(' ')[1];
+  const sub = token && jwt.decode(token)?.sub;
+  return sub ? `u:${sub}` : `ip:${rateLimit.ipKeyGenerator ? rateLimit.ipKeyGenerator(req.ip) : req.ip}`;
+};
+app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: env.RATE_LIMIT_IP_PER_MIN, standardHeaders: true, legacyHeaders: false })); // per IP: abuse ceiling
+app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 240, standardHeaders: true, legacyHeaders: false, keyGenerator: userKey,
+  message: { error: { code: 'RATE_LIMITED', message: 'Too many requests. Please wait a moment.' } } }));
 
 app.get('/', (_req, res) => res.json({ name: 'BusMate API (government buses)', docs: '/api/health' }));
 app.use('/api', routes);

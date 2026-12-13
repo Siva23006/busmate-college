@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
@@ -35,6 +37,33 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
   /// Bus type for this trip (defaults to the bus's usual type when a bus is picked).
   String? _serviceClass;
   bool? _isAc;
+
+  /// Face photo for this duty (JPEG bytes), taken with the front camera.
+  Uint8List? _face;
+
+  /// Opens the front camera. Returns false if the crew member cancelled.
+  Future<bool> _takeFace() async {
+    try {
+      final shot = await ImagePicker().pickImage(
+        source: ImageSource.camera,
+        preferredCameraDevice: CameraDevice.front,
+        maxWidth: 480,
+        maxHeight: 640,
+        imageQuality: 60, // ~30-60 KB: quick to send on a weak network
+      );
+      if (shot == null) return false;
+      final bytes = await shot.readAsBytes();
+      if (bytes.length > 280000) {
+        if (mounted) setState(() => _error = 'The photo is too large. Please take it again.');
+        return false;
+      }
+      if (mounted) setState(() => _face = bytes);
+      return true;
+    } catch (_) {
+      if (mounted) setState(() => _error = 'Could not open the camera. Allow camera access for BusMate Crew and try again.');
+      return false;
+    }
+  }
   bool _busy = false;
   String? _error;
   TrackingStartException? _gpsProblem;
@@ -198,6 +227,14 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
       setState(() => _error = 'Enter the bus number.');
       return;
     }
+    // Face check: every duty start / join needs a fresh selfie (the depot sees it with the trip).
+    if (_face == null) {
+      if (!await _takeFace()) {
+        if (mounted && _error == null) setState(() => _error = 'Take a face photo to start duty.');
+        return;
+      }
+      if (!mounted) return;
+    }
     final trips = context.read<TripProvider>();
     final navigator = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
@@ -217,6 +254,7 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
         routeId: routeId,
         serviceClass: _serviceClass ?? match?.serviceClass,
         isAc: _isAc ?? match?.isAc,
+        photo: _face == null ? null : base64Encode(_face!),
       );
       if (!mounted) return;
       navigator.popUntil((r) => r.isFirst); // RootGate now shows the duty screen
@@ -479,6 +517,35 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
                 ],
               ],
             ),
+          ),
+          // Face check row: photo preview + retake.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Ui.pad, 0, Ui.pad, 10),
+            child: Row(children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Container(
+                  width: 52,
+                  height: 52,
+                  color: context.surface,
+                  child: _face == null
+                      ? Icon(Icons.face_retouching_natural_rounded, color: context.hint)
+                      : Image.memory(_face!, fit: BoxFit.cover, gaplessPlayback: true),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  _face == null ? 'Face check: the camera opens when you start. Look straight at the phone.' : 'Face photo ready',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.hint),
+                ),
+              ),
+              TextButton.icon(
+                onPressed: _busy ? null : _takeFace,
+                icon: const Icon(Icons.photo_camera_front_rounded, size: 18),
+                label: Text(_face == null ? 'Take now' : 'Retake'),
+              ),
+            ]),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(Ui.pad, 0, Ui.pad, Ui.pad),

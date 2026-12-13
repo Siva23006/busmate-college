@@ -82,6 +82,7 @@ async function delay(req, res) {
     [trip.id, trip.bus_id, driver.id, kind, minutes ?? null, text, pos ? pos.latitude : null, pos ? pos.longitude : null],
   );
   const msg = rows[0];
+  require('../utils/cache').clear(`msg:${trip.id}`);
   realtime.toBusAndAdmins(trip.bus_id, 'bus:message', {
     busId: Number(trip.bus_id), tripId: Number(trip.id), kind, minutes: minutes ?? null, text, at: msg.created_at,
   });

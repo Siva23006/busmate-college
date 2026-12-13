@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useParams } from "next/navigation";
 import { ArrowLeft, Clock3, Flag, Gauge, MapPin, Pause, Play, PlayCircle, Route as RouteIcon, Square } from "lucide-react";
 import { useAsync } from "@/hooks/useAsync";
+import { DutyPhotos } from "@/components/DutyPhotos";
 import { routeApi, tripApi } from "@/services/busmate";
 import { errorMessage } from "@/lib/api";
 import { clock, dateTime, duration, km, tripEnds, tripTitle } from "@/lib/format";
@@ -87,6 +88,11 @@ export default function TripDetailPage() {
         <MetricTile delay={2} icon={Flag} tone="violet" label={trip.end_time ? "Arrived" : "Estimated arrival"} value={trip.end_time ? clock(trip.end_time) : "In progress"} sub={`at ${ends.to}`} />
         <MetricTile delay={3} icon={Clock3} tone="amber" label="Duration" value={duration(trip.duration_seconds)} sub={trip.stops_reached != null ? `${trip.stops_reached} of ${trip.stops_total ?? "-"} stops reached` : undefined} />
       </div>
+
+      <Card delay={1} className="mb-4 p-4">
+        <h3 className="mb-2.5 text-[14px] font-semibold">Crew face check (photos taken at duty start)</h3>
+        <DutyPhotos tripId={trip.id} />
+      </Card>
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_360px]">
         <Card className="overflow-hidden p-0">

@@ -45,7 +45,14 @@ async function home(req, res) {
 
 /** POST /crew/duty/start { busNumber | busId, direction, routeId? } */
 async function startDuty(req, res) {
-  const result = await crewService.startDuty(req.user, req.valid.body);
+  const { photo, ...duty } = req.valid.body;
+  const result = await crewService.startDuty(req.user, duty);
+  if (photo) {
+    const crew = await crewService.crewForUser(req.user);
+    const buf = Buffer.from(photo, 'base64');
+    await db.query('INSERT INTO duty_photos (trip_id, crew_id, bytes, photo) VALUES ($1,$2,$3,$4)',
+      [result.trip.id, crew.id, buf.length, buf]);
+  }
   const bus = await busModel.findById(result.trip.bus_id);
   res.status(result.resumed || result.joined ? 200 : 201).json({
     ...result,
@@ -167,4 +174,18 @@ async function myTrips(req, res) {
   res.json({ trips: rows });
 }
 
-module.exports = { home, startDuty, endDuty, locationBatch, issueTickets, adjustCrowd, crowdLevel, tripTickets, drivingEvents, myTrips };
+/** GET /trips/:id/photos (depot): the crew's duty-start face photos for a trip. */
+async function tripPhotos(req, res) {
+  const { rows } = await db.query(
+    `SELECT p.id, p.taken_at, p.photo, d.employee_id, d.crew_role, u.name
+       FROM duty_photos p JOIN drivers d ON d.id = p.crew_id JOIN users u ON u.id = d.user_id
+      WHERE p.trip_id = $1 ORDER BY p.taken_at`, [req.valid.params.id]);
+  res.json({
+    photos: rows.map((r) => ({
+      id: Number(r.id), takenAt: r.taken_at, name: r.name, staffId: r.employee_id, crewRole: r.crew_role,
+      dataUrl: `data:image/jpeg;base64,${r.photo.toString('base64')}`,
+    })),
+  });
+}
+
+module.exports = { tripPhotos, home, startDuty, endDuty, locationBatch, issueTickets, adjustCrowd, crowdLevel, tripTickets, drivingEvents, myTrips };

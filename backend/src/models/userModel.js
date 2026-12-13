@@ -33,11 +33,11 @@ async function create({ name, email, phone, password_hash, role }, client = db) 
 async function update(id, data, client = db) {
   const cols = ['name', 'email', 'phone', 'password_hash', 'is_active', 'fcm_token', 'notifications_enabled', 'alert_minutes', 'alarm_capable', 'alarm_style']
     .filter((f) => data[f] !== undefined);
-  if (!cols.length) return;
-  await client.query(
-    `UPDATE users SET ${cols.map((c, i) => `${c} = $${i + 2}`).join(', ')} WHERE id = $1`,
-    [id, ...cols.map((c) => data[c])],
-  );
+  const sets = cols.map((c, i) => `${c} = $${i + 2}`);
+  if (data.token_version_bump) sets.push('token_version = token_version + 1');
+  if (!sets.length) return;
+  await client.query(`UPDATE users SET ${sets.join(', ')} WHERE id = $1`, [id, ...cols.map((c) => data[c])]);
+  require('../middleware/auth').forgetAccount(id);
 }
 
 module.exports = { findForLogin, findById, create, update };

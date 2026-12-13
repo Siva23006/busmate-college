@@ -13,6 +13,7 @@ import { busClassLabel } from "@/types";
 import { BusMarker, FitBounds, LastSeenMarker, MapView, PanTo, ParkingMarker, Polyline, StartMarker, StopMarker, routeLine, stopsForDirection, type LatLng } from "./MapView";
 import { BusFlags, CrowdChip, SourceBadge, StaleBadge, lastSeenText, parkingInfo, staleMinutes } from "./BusBadges";
 import { CrewList, useBusLiveInfo } from "./BusLiveInfo";
+import { DutyPhotos } from "./DutyPhotos";
 import { Badge, DemoBadge, EmptyState, LiveDot, Segmented, Skeleton, cn, stagger, type Tone } from "./ui";
 import { clock, directionLabel, etaMinutes, km, routeLabel, timeAgo, tripEnds, tripTitle } from "@/lib/format";
 import { DriverMessageCard, useDriverMessage } from "./DriverMessageCard";
@@ -313,6 +314,12 @@ function BusDetail({ bus, route, startAddress, hasStart, onBack }: { bus: LiveBu
             <UserRound className="text-subtle mt-0.5 h-3.5 w-3.5 shrink-0" />
             <span className="text-muted w-28 shrink-0">Crew on duty</span>
             <span className="min-w-0 flex-1 text-right font-medium"><CrewList crew={extra.crew} fallback={bus.driver_name} /></span>
+          </div>
+        ) : null}
+        {bus.active_trip_id ? (
+          <div className="flex items-center justify-between gap-2.5 py-1.5 text-[13px]">
+            <span className="text-muted">Face check</span>
+            <DutyPhotos tripId={bus.active_trip_id} compact />
           </div>
         ) : <Row icon={UserRound} label="Crew">{bus.driver_name ?? "-"}</Row>}
         <Row icon={BusIcon} label="Bus type">{busClassLabel(bus.current_service_class ?? bus.service_class, bus.current_is_ac ?? bus.is_ac)}</Row>

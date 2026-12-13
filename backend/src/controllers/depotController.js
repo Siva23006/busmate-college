@@ -26,6 +26,7 @@ async function passengerUpdate(req, res) {
   const { rows } = await db.query(
     `UPDATE users SET is_active = $2 WHERE id = $1 AND role = 'PASSENGER' RETURNING id, name, email, phone, is_active`,
     [req.valid.params.id, req.valid.body.is_active]);
+  require('../middleware/auth').forgetAccount(req.valid.params.id);
   if (!rows[0]) throw AppError.notFound('Passenger');
   res.json({ passenger: rows[0] });
 }

@@ -19,6 +19,7 @@ dependencies:
   wakelock_plus: ^1.2.8
   flutter_foreground_task: ^9.2.2 # background GPS that survives swiping the app away
   google_maps_flutter: ^2.18.1
+  image_picker: ^1.1.2 # front-camera face photo at duty start
   sensors_plus: ^6.1.1 # motion sensor: sudden braking / acceleration (driver's phone, only while moving)
 dev_dependencies:
   flutter_test:

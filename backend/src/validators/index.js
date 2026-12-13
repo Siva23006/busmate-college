@@ -7,7 +7,9 @@ const text = (max = 200) => z.string().trim().min(1).max(max);
 const optText = (max = 500) => z.string().trim().max(max).optional().nullable();
 const lat = z.coerce.number().min(-90).max(90);
 const lng = z.coerce.number().min(-180).max(180);
-const password = z.string().min(8, 'Password must be at least 8 characters').max(128);
+const password = z.string().min(8, 'Password must be at least 8 characters').max(128)
+  .refine((p) => /[A-Za-z]/.test(p) && /[0-9]/.test(p), 'Password must have at least one letter and one number')
+  .refine((p) => !/^(.)\1+$/.test(p) && !['password1', '12345678a', 'abcd1234', 'qwerty123'].includes(p.toLowerCase()), 'That password is too easy to guess');
 const email = z.string().trim().toLowerCase().email();
 
 // ---------- Auth ----------
@@ -38,6 +40,9 @@ const signup = z.object({
 
 // ---------- Buses ----------
 const busStatus = z.enum(['ACTIVE', 'INACTIVE', 'MAINTENANCE', 'OFFLINE']);
+const dutyPhoto = z.string().max(380000)
+  .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'The photo is not valid')
+  .refine((s) => s.startsWith('/9j/'), 'The photo must be a JPEG'); // base64 of the JPEG header FF D8 FF
 const serviceClass = z.enum(['ORDINARY', 'EXPRESS', 'DELUXE', 'ULTRA_DELUXE', 'SLEEPER']);
 const busCreate = z.object({
   bus_number: text(50),
@@ -135,6 +140,8 @@ const dutyStart = z.object({
   simulation: z.boolean().optional(),
   serviceClass: serviceClass.optional(),
   isAc: z.boolean().optional(),
+  // Face photo from the front camera: a JPEG, base64, at most ~280 KB.
+  photo: dutyPhoto.optional(),
 }).refine((v) => v.busId || v.busNumber, { message: 'Enter the bus number' });
 const ticketType = z.enum(['REGULAR', 'CONCESSION', 'PASS', 'LUGGAGE', 'FREE']);
 const tickets = z.object({
@@ -153,6 +160,7 @@ const tickets = z.object({
   })).min(1).max(500),
 });
 const crowdLevel = z.object({ tripId: id, percent: z.coerce.number().int().min(0).max(100) });
+const timetableQuery = z.object({ direction: direction.default('UP') });
 const nearbyQuery = z.object({ lat, lng, radius: z.coerce.number().min(100).max(20000).default(2000) });
 const crowdAdjust = z.object({ tripId: id, delta: z.coerce.number().int().min(-60).max(60).refine((v) => v !== 0, 'Use +1 or -1') });
 const drivingEvents = z.object({
@@ -342,6 +350,7 @@ const opsSettings = z.object({
 });
 
 module.exports = {
+  timetableQuery,
   crowdLevel, nearbyQuery,
   trackQuery,
   trackingSignal, parkingPoint, busOnly, todayQuery, logsQuery, parkingSet, teamCreate, teamUpdate, bulkStops, opsSettings,

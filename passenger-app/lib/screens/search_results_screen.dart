@@ -9,6 +9,7 @@ import '../utils/format.dart';
 import '../widgets/app_bar.dart';
 import '../widgets/bus_widgets.dart';
 import '../widgets/common.dart';
+import 'route_timetable_screen.dart';
 import 'track_screen.dart';
 
 /// GET /passenger/search: routes From -> To with live buses (ETA to From) and next departures.
@@ -171,6 +172,17 @@ class _RouteResultCard extends StatelessWidget {
               ),
           ]),
         ],
+        const SizedBox(height: 4),
+        Align(
+          alignment: Alignment.centerRight,
+          child: TextButton.icon(
+            onPressed: () => Navigator.push(context, MaterialPageRoute<void>(
+              builder: (_) => RouteTimetableScreen(routeId: r.routeId, title: r.routeName, direction: r.direction ?? 'UP', stopName: r.fromName),
+            )),
+            icon: const Icon(Icons.schedule_rounded, size: 18),
+            label: const Text('All timings today'),
+          ),
+        ),
       ]),
     );
   }

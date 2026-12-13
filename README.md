@@ -61,7 +61,7 @@ college data stays as it is. Put its connection string in `backend/.env` → `DA
 ```powershell
 cd backend
 npm test                                   # 19 unit tests
-# end-to-end (65 checks) against an EMPTY test database:
+# end-to-end (83 checks) against an EMPTY test database:
 $env:DATABASE_URL="postgres://..."; node test/e2e/government.e2e.js
 ```
 

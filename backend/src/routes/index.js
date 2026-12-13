@@ -34,9 +34,21 @@ router.get('/health', h(async (_req, res) => {
 }));
 
 // ---------- Auth ----------
-const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 20, standardHeaders: true, legacyHeaders: false,
+// Login: 10 tries per account per 15 min (stops password guessing) and 100 per IP (shared mobile IPs).
+const loginIp = rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, standardHeaders: true, legacyHeaders: false });
+const loginKey = (req) => `login:${String((req.body && req.body.identifier) || '').trim().toLowerCase()}:${rateLimit.ipKeyGenerator ? rateLimit.ipKeyGenerator(req.ip) : req.ip}`;
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => (req.user ? `pw:${req.user.id}` : loginKey(req)),
   message: { error: { code: 'TOO_MANY_ATTEMPTS', message: 'Too many login attempts. Try again in 15 minutes.' } } });
-router.post('/auth/login', loginLimiter, validate({ body: v.login }), h(auth.login));
+// Any change to routes, stops, timetables or buses refreshes the passenger caches at once.
+const cache = require('../utils/cache');
+router.use((req, _res, next) => {
+  if (req.method !== 'GET' && /^\/(routes|stops|schedules|buses|drivers)\b/.test(req.path)) cache.clear('net:');
+  // A trip starting or ending changes which buses are running: refresh the bus list after it.
+  if (req.method !== 'GET' && /^\/(crew\/duty|trips|buses|simulation)/.test(req.path)) _res.on('finish', () => cache.clear('buses'));
+  next();
+});
+
+router.post('/auth/login', loginIp, loginLimiter, validate({ body: v.login }), h(auth.login));
 const resetLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: true, legacyHeaders: false,
   message: { error: { code: 'TOO_MANY_ATTEMPTS', message: 'Too many reset requests. Try again in 15 minutes.' } } });
 router.post('/auth/forgot-password', resetLimiter, validate({ body: v.forgotPassword }), h(auth.forgotPassword));
@@ -102,10 +114,12 @@ router.post('/trips/end', STAFF, validate({ body: v.tripEnd }), h(ops.trips.end)
 router.get('/trips', STAFF, validate({ query: v.tripsQuery }), h(ops.trips.list));
 router.get('/trips/active', ANY, h(ops.trips.active));
 router.get('/trips/:id', STAFF, byId, h(ops.trips.get));
+router.get('/trips/:id/photos', STAFF, byId, h(crew.tripPhotos));
 router.get('/trips/:id/path', STAFF, byId, h(ops.trips.path));
 
 // ---------- Tracking (REST fallback; the app normally uses Socket.IO) ----------
-const trackingLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false });
+// Per signed-in user (crew phones on the same mobile network often share one IP).
+const trackingLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => `t:${req.user.id}` });
 router.post('/tracking/location', DRIVER, trackingLimiter, validate({ body: v.location }), h(ops.postLocation));
 // Low network: points stored on the phone while offline, sent together.
 router.post('/tracking/batch', DRIVER, trackingLimiter, validate({ body: v.locationBatch }), h(crew.locationBatch));
@@ -126,6 +140,8 @@ router.post('/crew/delay', DRIVER, validate({ body: v.driverDelay }), h(feat.del
 // ---------- Passenger app ----------
 router.get('/passenger/home', PASSENGER, h(pax.home));
 router.get('/passenger/stops', ANY, validate({ query: v.passengerStopsQuery }), h(pax.stops));
+router.get('/passenger/routes', ANY, h(pax.routesList));
+router.get('/passenger/routes/:id/timetable', ANY, validate({ params: v.idParam, query: v.timetableQuery }), h(pax.timetable));
 router.get('/passenger/nearby', ANY, validate({ query: v.nearbyQuery }), h(pax.nearby));
 router.get('/passenger/search', ANY, validate({ query: v.searchQuery }), h(pax.search));
 router.get('/passenger/bus-by-number', ANY, validate({ query: v.busNumberQuery }), h(pax.busByNumber));
