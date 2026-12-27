@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+import '../widgets/depth.dart';
+
 /// BusMate brand: route-ink navy + school-bus amber.
 class BrandColors {
   static const ink = Color(0xFF0C1322);
@@ -13,7 +15,7 @@ class BrandColors {
 
   /// Page background behind the cards.
   static const night = Color(0xFF070B14);
-  static const paper = Color(0xFFF5F7FB);
+  static const paper = Color(0xFFEEF1F7);
 
   /// Amber that stays readable as text on white.
   static const amberDeep = Color(0xFFB45309);
@@ -94,9 +96,12 @@ class AppTheme {
         elevation: 0,
         color: surface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(Ui.radius),
+        shape: KeyBorder(
+          radius: Ui.radius,
           side: BorderSide(color: outline),
+          depth: 4,
+          edge: dark ? const Color(0xFF05080F) : const Color(0xFFDCE2EC),
+          shine: 0,
         ),
         margin: EdgeInsets.zero,
       ),
@@ -117,18 +122,19 @@ class AppTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size.fromHeight(Ui.touchLarge),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 0.6),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        ),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 0.4),
+          foregroundBuilder: keyLabel,
+        ).copyWith(shape: keyShape(radius: 16, depth: 6)),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           minimumSize: const Size.fromHeight(Ui.touchLarge),
           foregroundColor: text,
+          backgroundColor: surface,
           side: BorderSide(color: outline, width: 1.5),
           textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        ),
+          foregroundBuilder: keyLabel,
+        ).copyWith(shape: keyShape(radius: 16, depth: 4, edge: dark ? const Color(0xFF05080F) : const Color(0xFFD5DCE8), shine: 0)),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(

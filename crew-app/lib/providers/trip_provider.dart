@@ -8,6 +8,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/api_client.dart';
 import '../models/models.dart';
+import '../models/today.dart';
 import '../services/location_tracker.dart';
 import '../services/ticket_queue.dart';
 import 'session_provider.dart';
@@ -91,6 +92,10 @@ class TripProvider extends ChangeNotifier {
   StreamSubscription<List<ConnectivityResult>>? _connSub;
 
   CrewHome? home;
+
+  /// Trips planned for my bus today. null = not loaded yet.
+  TodayPlan? today;
+  bool todayFailed = false;
   bool loading = false;
   String? error;
 
@@ -169,12 +174,28 @@ class TripProvider extends ChangeNotifier {
     return null;
   }
 
+  Future<void> loadToday() async {
+    final token = api.token;
+    try {
+      final res = await api.get('/crew/today');
+      if (api.token != token) return; // logged out meanwhile
+      today = TodayPlan.fromJson(res);
+      todayFailed = false;
+    } catch (_) {
+      todayFailed = today == null;
+    }
+    notifyListeners();
+  }
+
   Future<void> loadHome() async {
+    final token = api.token;
+    unawaited(loadToday());
     loading = true;
     error = null;
     notifyListeners();
     try {
       final res = await api.get('/crew/home');
+      if (api.token != token) return; // logged out meanwhile
       final h = home = CrewHome.fromJson(res);
       final duty = h.duty;
       if (duty != null && !tracker.isRunning) {
@@ -239,7 +260,7 @@ class TripProvider extends ChangeNotifier {
 
   /// Checks GPS / permission first, then starts (or joins) the duty on the server, then tracking.
   Future<DutyStartResult> startDuty(
-      {int? busId, required String busNumber, required String direction, int? routeId, String? serviceClass, bool? isAc, String? photo}) async {
+      {int? busId, required String busNumber, required String direction, int? routeId, String? serviceClass, bool? isAc, String? photo, bool faceOk = false}) async {
     await LocationTracker.ensureReady();
     _starting = true;
     try {
@@ -250,6 +271,7 @@ class TripProvider extends ChangeNotifier {
         if (serviceClass != null) 'serviceClass': serviceClass,
         if (isAc != null) 'isAc': isAc,
         if (photo != null) 'photo': photo,
+        if (photo != null) 'faceCheck': faceOk ? 'OK' : 'NOT_CHECKED',
       });
       _clearParking();
       final trip = Trip.fromJson(res['trip'] as Map<String, dynamic>);
@@ -672,6 +694,8 @@ class TripProvider extends ChangeNotifier {
   Future<void> reset() async {
     await tracker.stop();
     home = null;
+    today = null;
+    todayFailed = false;
     _clearDuty();
     lastCompleted = null;
     lastParking = null;

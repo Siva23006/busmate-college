@@ -3,6 +3,8 @@ const db = require('../config/db');
 // A bus on a trip shows that trip's route and crew; otherwise its default route.
 const BUS_SELECT = `
   SELECT b.*,
+         cu.name          AS conductor_name,
+         cd.employee_id   AS conductor_employee_id,
          u.name           AS driver_name,
          d.employee_id    AS driver_employee_id,
          d.phone          AS driver_phone,
@@ -28,6 +30,8 @@ const BUS_SELECT = `
     LEFT JOIN trips t          ON t.bus_id = b.id AND t.status = 'ACTIVE'
     LEFT JOIN drivers d        ON d.id = COALESCE(t.driver_id, b.driver_id)
     LEFT JOIN users u          ON u.id = d.user_id
+    LEFT JOIN drivers cd       ON cd.id = b.conductor_id
+    LEFT JOIN users cu         ON cu.id = cd.user_id
     LEFT JOIN routes r         ON r.id = COALESCE(t.route_id, b.route_id)
     LEFT JOIN live_locations ll ON ll.bus_id = b.id`;
 
@@ -52,7 +56,7 @@ async function findByRouteId(routeId) {
 }
 
 // driver_id: optional regular driver; any crew member can start duty on any bus.
-const FIELDS = ['bus_number', 'registration_number', 'capacity', 'seats', 'bus_type', 'service_class', 'is_ac', 'depot', 'status', 'driver_id', 'route_id'];
+const FIELDS = ['bus_number', 'registration_number', 'capacity', 'seats', 'bus_type', 'service_class', 'is_ac', 'depot', 'status', 'driver_id', 'conductor_id', 'route_id'];
 
 async function create(data) {
   const cols = FIELDS.filter((f) => data[f] !== undefined);

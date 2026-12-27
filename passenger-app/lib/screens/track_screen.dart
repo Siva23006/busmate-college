@@ -9,6 +9,7 @@ import '../widgets/app_bar.dart';
 import '../widgets/bus_map.dart';
 import '../widgets/bus_widgets.dart';
 import '../widgets/common.dart';
+import '../widgets/depth.dart';
 import '../widgets/trip_actions.dart';
 
 /// Track one bus live: map, ETA to the passenger's stop, upcoming stops, crowd, crew messages,
@@ -303,18 +304,12 @@ class _EtaCard extends StatelessWidget {
         ]),
         const SizedBox(height: 4),
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 300),
-            transitionBuilder: (child, anim) => FadeTransition(opacity: anim, child: child),
-            child: Text(big,
-                key: ValueKey(big),
-                style: TextStyle(fontSize: 32, fontWeight: FontWeight.w900, color: pal.accentText, height: 1.05, letterSpacing: -0.5)),
-          ),
+          Flexible(flex: 3, child: FlapText(big.toUpperCase(), size: 30)),
           const SizedBox(width: 10),
           if (at != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text('at ${clockTime(at)}', style: TextStyle(fontSize: 13, color: pal.muted, fontWeight: FontWeight.w600)),
+              child: Text('at ${clockTime(at)}', maxLines: 1, style: TextStyle(fontSize: 13, color: pal.muted, fontWeight: FontWeight.w600)),
             ),
           const Spacer(),
           if (s.crowd != null) Padding(padding: const EdgeInsets.only(bottom: 4), child: CrowdChip(crowd: s.crowd)),

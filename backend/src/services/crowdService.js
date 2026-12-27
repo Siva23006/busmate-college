@@ -77,6 +77,7 @@ async function publish(tripId, state = null) {
   require('../utils/cache').clear(`crowd:${tripId}`);
   const crowd = await current(tripId);
   if (!crowd) return null;
+  require('../utils/cache').clear(`live:${crowd.busId}:`);
   if (crowd.onboard > (state && state.crowd ? state.crowd.peak : 0)) {
     await db.query('UPDATE trips SET peak_onboard = GREATEST(peak_onboard, $2) WHERE id = $1', [tripId, crowd.onboard]);
   }

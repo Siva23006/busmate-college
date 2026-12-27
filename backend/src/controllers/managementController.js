@@ -17,8 +17,37 @@ const idOf = (req) => req.valid.params.id;
 // ---------------- Buses ----------------
 const isStaff = (req) => req.user && ['ADMIN', 'TRANSPORT'].includes(req.user.role);
 // Passengers and crew see the bus, not the crew's phone numbers or depot parking details.
-const PRIVATE_BUS = ['driver_phone', 'driver_id', 'parking_latitude', 'parking_longitude', 'parking_radius', 'parking_state', 'parking_name'];
+const PRIVATE_BUS = ['driver_phone', 'driver_id', 'conductor_id', 'conductor_employee_id', 'driver_employee_id', 'parking_latitude', 'parking_longitude', 'parking_radius', 'parking_state', 'parking_name'];
 const publicBus = (b) => Object.fromEntries(Object.entries(b).filter(([k]) => !PRIVATE_BUS.includes(k)));
+
+/**
+ * A bus can be given a route or crew only when the depot has entered its seats, total capacity and
+ * bus type: passengers see "seats available" and "AC Sleeper", and both would be wrong otherwise.
+ */
+function checkAssignable(data, current = null) {
+  const assigning = ['route_id', 'driver_id', 'conductor_id']
+    .some((k) => data[k] != null && (!current || String(data[k]) !== String(current[k])));
+  const v = (k) => (data[k] !== undefined ? data[k] : current ? current[k] : null);
+  const seats = v('seats'); const capacity = v('capacity');
+  if (assigning) {
+    const missing = [seats == null && 'seats', capacity == null && 'total capacity', v('service_class') == null && 'bus type'].filter(Boolean);
+    if (missing.length) throw AppError.badRequest(`Enter the ${missing.join(', ')} of this bus before assigning a route or crew.`);
+  }
+  if (seats != null && capacity != null && Number(capacity) < Number(seats)) {
+    throw AppError.badRequest('Capacity (seated + standing) cannot be less than the seats.');
+  }
+}
+
+/** The right role for each place, and one regular bus per crew member. */
+async function placeCrew(busId, data) {
+  for (const [col, role, label] of [['driver_id', 'DRIVER', 'driver'], ['conductor_id', 'CONDUCTOR', 'conductor']]) {
+    if (data[col] == null) continue;
+    const d = await driverModel.findById(data[col]);
+    if (!d) throw AppError.notFound('Crew member');
+    if ((d.crew_role || 'DRIVER') !== role) throw AppError.badRequest(`${d.name} is not a ${label}.`);
+    await db.query(`UPDATE buses SET ${col} = NULL WHERE ${col} = $1 AND id <> $2`, [data[col], busId || 0]);
+  }
+}
 
 const buses = {
   async list(req, res) {
@@ -31,8 +60,17 @@ const buses = {
     const route = bus.route_id ? await routeModel.findById(bus.route_id) : null;
     res.json({ bus: isStaff(req) ? bus : publicBus(bus), route });
   },
-  async create(req, res) { res.status(201).json({ bus: await busModel.create(req.valid.body) }); },
+  async create(req, res) {
+    checkAssignable(req.valid.body);
+    await placeCrew(null, req.valid.body);
+    res.status(201).json({ bus: await busModel.create(req.valid.body) });
+  },
   async update(req, res) {
+    const current = await busModel.findById(idOf(req));
+    if (!current) throw AppError.notFound('Bus');
+    // b.route_id / b.driver_id come from the bus itself, not from a running trip.
+    checkAssignable(req.valid.body, current);
+    await placeCrew(idOf(req), req.valid.body);
     const bus = await busModel.update(idOf(req), req.valid.body);
     if (!bus) throw AppError.notFound('Bus');
     realtime.toAdmins('bus:updated', bus);
@@ -135,10 +173,14 @@ const stops = {
 // ---------------- Drivers ----------------
 async function assignDriverBus(client, driverId, busId) {
   if (busId === undefined) return;
-  await client.query('UPDATE buses SET driver_id = NULL WHERE driver_id = $1', [driverId]);
+  const { rows } = await client.query('SELECT crew_role FROM drivers WHERE id = $1', [driverId]);
+  const col = rows[0] && rows[0].crew_role === 'CONDUCTOR' ? 'conductor_id' : 'driver_id';
+  await client.query('UPDATE buses SET driver_id = NULLIF(driver_id, $1), conductor_id = NULLIF(conductor_id, $1) WHERE $1 IN (driver_id, conductor_id)', [driverId]);
   if (busId) {
-    const { rowCount } = await client.query('UPDATE buses SET driver_id = $1 WHERE id = $2', [driverId, busId]);
-    if (!rowCount) throw AppError.notFound('Bus');
+    const { rows: bus } = await client.query('SELECT seats, capacity, service_class FROM buses WHERE id = $1', [busId]);
+    if (!bus[0]) throw AppError.notFound('Bus');
+    checkAssignable({ driver_id: driverId }, bus[0]);
+    await client.query(`UPDATE buses SET ${col} = $1 WHERE id = $2`, [driverId, busId]);
   }
 }
 

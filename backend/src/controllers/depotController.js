@@ -151,14 +151,18 @@ async function stats(_req, res) {
       (SELECT count(*) FROM buses)::int                                          AS total_buses,
       (SELECT count(*) FROM buses WHERE status = 'ACTIVE')::int                  AS active_buses,
       (SELECT count(*) FROM buses WHERE status = 'OFFLINE')::int                 AS offline_buses,
-      (SELECT count(*) FROM trips WHERE trip_date = CURRENT_DATE)::int           AS todays_trips,
+      (SELECT count(*) FROM trips WHERE trip_date = (now() AT TIME ZONE 'Asia/Kolkata')::date)::int           AS todays_trips,
       (SELECT count(*) FROM trips WHERE status = 'ACTIVE')::int                  AS active_trips,
       (SELECT count(*) FROM users WHERE role = 'PASSENGER')::int                 AS total_passengers,
       (SELECT count(*) FROM drivers WHERE status = 'ACTIVE')::int                AS active_crew,
       (SELECT count(*) FROM drivers WHERE status = 'ACTIVE')::int                AS active_drivers,
-      (SELECT COALESCE(sum(passengers), 0) FROM tickets WHERE issued_at >= CURRENT_DATE)::int AS passengers_today,
-      (SELECT COALESCE(sum(k.passengers), 0) FROM tickets k JOIN trips t ON t.id = k.trip_id
-        WHERE t.status = 'ACTIVE' AND NOT k.alighted)::int                       AS onboard_now,
+      -- Tickets where they were issued; otherwise the most people the crew reported on that trip.
+      (SELECT COALESCE(sum(COALESCE((SELECT sum(k.passengers) FROM tickets k WHERE k.trip_id = t.id), t.peak_onboard)), 0)
+         FROM trips t WHERE t.trip_date = (now() AT TIME ZONE 'Asia/Kolkata')::date)::int                   AS passengers_today,
+      (SELECT COALESCE(sum(CASE WHEN t.crowd_percent IS NOT NULL
+                THEN round(t.crowd_percent / 100.0 * GREATEST(COALESCE(b.capacity, 0), COALESCE(b.seats, 40)))
+                ELSE COALESCE((SELECT sum(k.passengers) FROM tickets k WHERE k.trip_id = t.id AND NOT k.alighted), 0) END), 0)
+         FROM trips t JOIN buses b ON b.id = t.bus_id WHERE t.status = 'ACTIVE')::int AS onboard_now,
       (SELECT count(*) FROM passenger_watches WHERE active)::int                 AS passengers_tracking,
       (SELECT count(*) FROM lost_items WHERE status = 'OPEN')::int               AS open_lost_items,
       (SELECT count(*) FROM alerts WHERE NOT resolved AND type = ANY($1))::int   AS open_alerts`, [alertService.IMPORTANT_TYPES]);

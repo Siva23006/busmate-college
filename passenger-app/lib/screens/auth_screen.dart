@@ -5,6 +5,7 @@ import '../core/api_client.dart';
 import '../providers/session_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/depth.dart';
 import '../widgets/password_dialogs.dart';
 
 enum _AuthMode { welcome, login, signup }
@@ -115,15 +116,18 @@ class _Welcome extends StatelessWidget {
         );
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const FadeSlideIn(child: Center(child: Brand(subtitle: 'Live government bus tracking'))),
-      const SizedBox(height: 28),
+      const BusScene(
+        height: 190,
+        child: Text('BusMate', style: TextStyle(color: Colors.white, fontSize: 28, fontWeight: FontWeight.w900)),
+      ),
+      const SizedBox(height: 18),
       FadeSlideIn(
         index: 1,
         child: BmCard(
           radius: Ui.radiusLarge,
           padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
           child: Column(children: [
-            point(Icons.search_rounded, BrandColors.amber, 'Find your bus', 'Search From → To and see live buses with arrival time'),
+            point(Icons.search_rounded, BrandColors.amber, 'Find your bus', 'Type 200 or 201 and see where every bus is'),
             point(Icons.alarm_rounded, BrandColors.red, 'Never miss your stop', 'Your phone rings before your stop, even when locked'),
             point(Icons.verified_user_rounded, BrandColors.green, 'Travel safe', 'Share your trip with family, SOS in one hold'),
           ]),
@@ -187,6 +191,7 @@ class _LoginFormState extends State<_LoginForm> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return; // double tap
     if (_id.text.trim().isEmpty || _password.text.isEmpty) {
       setState(() => _error = 'Enter your mobile number (or email) and password.');
       return;
@@ -314,6 +319,7 @@ class _SignupFormState extends State<_SignupForm> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return; // double tap
     final problem = _validate();
     if (problem != null) {
       setState(() => _error = problem);

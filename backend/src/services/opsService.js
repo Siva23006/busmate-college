@@ -525,11 +525,30 @@ async function checkParking() {
   }
 }
 
+/** Location still off 10 minutes into a trip: tell the depot a second time so someone calls the crew. */
+async function checkLocationStillOff() {
+  const { rows } = await db.query(
+    `UPDATE trip_events e SET details = e.details || '{"escalated": true}'::jsonb
+       FROM trips t JOIN buses b ON b.id = t.bus_id LEFT JOIN drivers d ON d.id = t.driver_id LEFT JOIN users u ON u.id = d.user_id
+      WHERE e.trip_id = t.id AND t.status = 'ACTIVE' AND e.type = 'LOCATION_OFF' AND e.ended_at IS NULL
+        AND e.started_at < now() - interval '10 minutes' AND e.started_at > now() - interval '3 hours'
+        AND NOT (e.details ? 'escalated')
+      RETURNING e.id, e.bus_id, e.trip_id, e.latitude, e.longitude, b.bus_number, u.name, d.phone`);
+  for (const r of rows) {
+    await alertService.raise({
+      busId: r.bus_id, tripId: r.trip_id, type: 'LOCATION_OFF', severity: 'CRITICAL', throttle: false,
+      latitude: r.latitude, longitude: r.longitude, eventId: r.id,
+      message: `${r.bus_number}: location is still OFF after 10 minutes. Please call the crew${r.name ? `: ${r.name}${r.phone ? ` (${r.phone})` : ''}` : ''}.`,
+    });
+  }
+}
+
 function start() {
   const tick = async () => {
     const settings = await getSettings();
     await checkNotStarted(settings).catch(warn('not started'));
     await checkParking().catch(warn('parking'));
+    await checkLocationStillOff().catch(warn('location off'));
   };
   let running = false; // never run two ticks at once (a slow database could overlap them)
   const timer = setInterval(() => {
@@ -549,5 +568,5 @@ module.exports = {
   locationTurnedOff, locationBackOn,
   parkingOf, parkingPoint, parkingStopped,
   getLateNow: (busId) => lateNow.get(String(busId)) || null,
-  start, checkNotStarted, checkParking,
+  start, checkNotStarted, checkParking, checkLocationStillOff,
 };

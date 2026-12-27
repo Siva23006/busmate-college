@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api_client.dart';
-import '../core/config.dart';
 import '../providers/passenger_provider.dart';
 import '../providers/session_provider.dart';
 import '../services/alarm_bridge.dart';
@@ -11,6 +10,8 @@ import '../theme/theme_controller.dart';
 import '../widgets/app_bar.dart';
 import '../widgets/common.dart';
 import '../widgets/password_dialogs.dart';
+import '../widgets/trip_actions.dart';
+import 'main_shell.dart';
 
 /// Profile tab: who I am, appearance, alerts (alarm), security, about and log out.
 class SettingsScreen extends StatelessWidget {
@@ -91,6 +92,31 @@ class SettingsScreen extends StatelessWidget {
                 ]),
               ),
             ]),
+          ),
+        ),
+        const SizedBox(height: 20),
+
+        const SectionLabel('Share'),
+        FadeSlideIn(
+          index: 1,
+          child: BmCard(
+            padding: EdgeInsets.zero,
+            child: ListTile(
+              leading: const IconTile(icon: Icons.share_location_rounded, color: BrandColors.green),
+              title: const Text('Share my trip'),
+              subtitle: Text(p.watch == null
+                  ? 'Family can follow your bus live. Choose your bus first.'
+                  : 'Send a live link of bus ${p.watch!.routeNumber ?? p.watch!.busNumber} to your family'),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () {
+                if (p.watch != null) {
+                  shareMyTrip(context);
+                } else {
+                  snack('Find your bus and tap "Set stop alert". Then you can share the trip.');
+                  MainShell.tab.value = MainShell.homeTab;
+                }
+              },
+            ),
           ),
         ),
         const SizedBox(height: 20),
@@ -206,12 +232,6 @@ class SettingsScreen extends StatelessWidget {
                 leading: IconTile(icon: Icons.sos_rounded, color: BrandColors.red),
                 title: Text('Emergency'),
                 subtitle: Text('Police / ambulance 112 · Women helpline 181'),
-              ),
-              divider(),
-              ListTile(
-                leading: const IconTile(icon: Icons.dns_outlined, color: BrandColors.green),
-                title: const Text('Server'),
-                subtitle: Text(AppConfig.apiUrl, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
             ]),
           ),

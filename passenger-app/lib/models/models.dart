@@ -390,12 +390,32 @@ class DriverMessage {
   }
 }
 
+/// Where the bus is now, in stop names: "Near Tada", "Crossed Tada, next Gummidipoondi".
+class BusPlace {
+  BusPlace({required this.text, this.last, this.next});
+  final String text;
+  final String? last;
+  final String? next;
+
+  static BusPlace? fromJson(dynamic v) {
+    final j = asMap(v);
+    final text = j == null ? null : asString(j['text']);
+    if (j == null || text == null || text.isEmpty) return null;
+    return BusPlace(text: text, last: asString(j['last']), next: asString(j['next']));
+  }
+}
+
 /// liveBus from /passenger/* endpoints.
 class LiveBus {
   LiveBus({required this.id, required this.busNumber, this.busType, this.routeId, this.routeName, this.routeNumber, this.running = false,
       this.tripId, this.direction, this.status, this.position, this.eta, this.crowd, this.message, this.isSimulation = false, this.etaToFrom,
-      this.busClass});
+      this.busClass, this.place, this.seats, this.fastest = false});
   final BusClass? busClass;
+  final BusPlace? place;
+  final int? seats;
+
+  /// Reaches the passenger's stop before every other bus in the list.
+  final bool fastest;
   final int id;
   final String busNumber;
   final String? busType;
@@ -436,6 +456,9 @@ class LiveBus {
       isSimulation: sim,
       etaToFrom: EtaToFrom.fromJson(j['etaToFrom']),
       busClass: BusClass.fromJson(j['busClass']),
+      place: BusPlace.fromJson(j['place']),
+      seats: asInt(j['seats']),
+      fastest: j['fastest'] == true,
     );
   }
 }

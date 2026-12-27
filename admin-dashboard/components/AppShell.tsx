@@ -81,7 +81,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <SosAlarm />
       <AlertNotifier />
       <aside className={cn(
-        "no-print fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[var(--border)] bg-[var(--sidebar)] transition-transform duration-300 lg:translate-x-0",
+        "dark no-print fixed inset-y-0 left-0 z-40 flex w-60 flex-col border-r border-[var(--border)] bg-ink-900 text-[var(--text)] transition-transform duration-300 lg:translate-x-0",
         open ? "translate-x-0 shadow-[var(--shadow-lg)]" : "-translate-x-full",
       )}>
         <div className="relative px-4 pb-2 pt-4">
@@ -103,13 +103,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                     <Link key={href} href={href} onClick={() => setOpen(false)}
                       className={cn(
                         "group flex items-center gap-2.5 rounded-lg px-3 py-[7px] text-[13px] font-medium transition-all duration-150",
-                        active ? "bg-primary text-white shadow-[0_4px_12px_-4px_rgba(37,99,235,0.55)]"
+                        active ? "translate-x-1 bg-amber-brand text-ink-950 shadow-[0_3px_0_#a87a00]"
                           : "text-muted hover:bg-[var(--surface-3)] hover:text-[var(--text)]",
                       )}>
                       <Icon className={cn("h-4 w-4 shrink-0 transition-transform duration-150", !active && "group-hover:scale-110")} />
                       <span className="flex-1">{label}</span>
                       {href === "/alerts" && !!alerts && (
-                        <span className={cn("num rounded-full px-1.5 text-[10px] font-bold leading-4", active ? "bg-white/25 text-white" : "bg-red-500 text-white")}>{alerts}</span>
+                        <span className={cn("num rounded-full px-1.5 text-[10px] font-bold leading-4", active ? "bg-ink-950 text-white" : "bg-red-500 text-white")}>{alerts}</span>
                       )}
                     </Link>
                   );
@@ -122,7 +122,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="border-t border-[var(--border)] p-3">
           <Link href="/profile" onClick={() => setOpen(false)}
             className={cn("mb-0.5 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition",
-              isActive("/profile") ? "bg-primary text-white" : "text-muted hover:bg-[var(--surface-3)] hover:text-[var(--text)]")}>
+              isActive("/profile") ? "bg-amber-brand text-ink-950" : "text-muted hover:bg-[var(--surface-3)] hover:text-[var(--text)]")}>
             <CircleUserRound className="h-4 w-4" /> My profile
           </Link>
           <button onClick={logout} className="text-muted flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-[13px] font-medium transition hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-500/10">
@@ -183,7 +183,7 @@ function UserMenu({ name, role, isAdmin, initials, onLogout }: { name: string; r
     <div ref={ref} className="relative border-l border-[var(--border)] pl-3">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open}
         className="flex items-center gap-2.5 rounded-lg p-1 pr-1.5 text-left transition hover:bg-[var(--surface-3)]" title="Your account">
-        <span className="grid h-8 w-8 place-items-center rounded-full bg-gradient-to-br from-primary to-indigo-500 text-[11px] font-bold text-white">{initials}</span>
+        <span className="grid h-8 w-8 place-items-center rounded-full bg-amber-brand text-[11px] font-bold text-ink-950 shadow-[0_2px_0_#a87a00]">{initials}</span>
         <span className="hidden leading-tight sm:block">
           <span className="block max-w-[140px] truncate text-[13px] font-semibold">{name}</span>
           <span className="text-muted block text-[11px]">{role}</span>

@@ -10,6 +10,7 @@ import 'package:socket_io_client/socket_io_client.dart' as io;
 import '../core/api_client.dart';
 import '../core/config.dart';
 import '../models/models.dart';
+import '../models/route_live.dart';
 import '../models/timetable.dart';
 import '../services/location_service.dart';
 
@@ -91,6 +92,8 @@ class PassengerProvider extends ChangeNotifier {
 
   static const _storage = FlutterSecureStorage(aOptions: AndroidOptions(encryptedSharedPreferences: true));
   static const _recentKey = 'busmate_recent_searches';
+  static const _numbersKey = 'busmate_recent_numbers';
+  static const _stopsKey = 'busmate_my_stops';
   static const _lastBusKey = 'busmate_last_bus';
 
   // ---------- Profile ----------
@@ -114,6 +117,15 @@ class PassengerProvider extends ChangeNotifier {
   /// Bus number of the last trip alert (prefills the lost & found form).
   String? lastBusNumber;
   final List<RecentSearch> recent = [];
+
+  /// Bus numbers looked up lately ("200", "201"), newest first.
+  final List<String> recentNumbers = [];
+
+  /// The stop the passenger chose last for each bus number.
+  final Map<String, String> myStops = {};
+
+  /// "Any bus near my stop" alarms that are on.
+  List<StopAlarm> alarms = [];
 
   // ---------- Live buses ----------
   final Map<int, BusLive> _live = {};
@@ -204,6 +216,7 @@ class PassengerProvider extends ChangeNotifier {
       final first = list.isNotEmpty ? asMap(list.first) : null;
       final w = first == null ? null : Watch.fromJson(first);
       _setWatch(w);
+      alarms = _alarmsFrom(res['alarms']);
       final liveBus = w?.bus;
       if (w != null && liveBus != null) _applyLiveBus(_ensure(w.busId), liveBus);
       homeLoaded = true;
@@ -460,6 +473,7 @@ class PassengerProvider extends ChangeNotifier {
       final n = AppNotification.fromJson(m);
       notifications.insert(0, n);
       _incoming.add(n);
+      if (n.type == 'APPROACHING') loadAlarms(); // a one-time alarm switches itself off after it rings
       notifyListeners();
     });
     socket.connect();
@@ -518,7 +532,7 @@ class PassengerProvider extends ChangeNotifier {
   Future<Watch> createWatch({
     required int busId,
     int? boardingStopId,
-    required int destinationStopId,
+    int? destinationStopId,
     required int alertMinutes,
     required double alertKm,
     bool onboard = false,
@@ -526,7 +540,7 @@ class PassengerProvider extends ChangeNotifier {
     final res = await api.post('/passenger/watch', {
       'busId': busId,
       if (boardingStopId != null) 'boardingStopId': boardingStopId,
-      'destinationStopId': destinationStopId,
+      if (destinationStopId != null) 'destinationStopId': destinationStopId,
       'mode': onboard ? 'ONBOARD' : 'WAITING',
       'alertMinutes': alertMinutes,
       'alertKm': alertKm,
@@ -695,6 +709,66 @@ class PassengerProvider extends ChangeNotifier {
     return ((res['buses'] as List?) ?? const []).whereType<Map>().map((b) => LiveBus.fromJson(Map<String, dynamic>.from(b))).toList();
   }
 
+  /// Running and upcoming buses of a bus number, with the time to [stop] when one is chosen.
+  Future<RouteLiveResult> routeLive(String number, {String? stop}) async {
+    final query = Uri(queryParameters: {'number': number.trim(), if (stop != null && stop.isNotEmpty) 'stop': stop}).query;
+    return RouteLiveResult.fromJson(await api.get('/passenger/route-live?$query'));
+  }
+
+  void addRecentNumber(String number) {
+    final n = number.trim().toUpperCase();
+    recentNumbers
+      ..remove(n)
+      ..insert(0, n);
+    if (recentNumbers.length > 5) recentNumbers.removeRange(5, recentNumbers.length);
+    notifyListeners();
+    _storage.write(key: _numbersKey, value: jsonEncode(recentNumbers)).catchError((Object _) {});
+  }
+
+  void setMyStop(String number, String? stop) {
+    if (stop == null) {
+      myStops.remove(number);
+    } else {
+      myStops[number] = stop;
+    }
+    _storage.write(key: _stopsKey, value: jsonEncode(myStops)).catchError((Object _) {});
+  }
+
+  // ---------- "Any bus near my stop" alarms ----------
+
+  static List<StopAlarm> _alarmsFrom(Object? v) =>
+      v is List ? v.whereType<Map>().map((a) => StopAlarm.fromJson(Map<String, dynamic>.from(a))).toList() : <StopAlarm>[];
+
+  Future<void> loadAlarms() async {
+    try {
+      final res = await api.get('/passenger/stop-alarms');
+      alarms = _alarmsFrom(res['alarms']);
+      notifyListeners();
+    } on ApiException {
+      // the list on screen stays as it was
+    }
+  }
+
+  Future<StopAlarm> createAlarm({required int stopId, required String direction, required int minutes, required bool everyBus}) async {
+    final res = await api.post('/passenger/stop-alarms', {'stopId': stopId, 'direction': direction, 'alertMinutes': minutes, 'everyBus': everyBus});
+    final m = asMap(res['alarm']);
+    if (m == null) throw ApiException('Could not set the alarm. Please try again.');
+    final a = StopAlarm.fromJson(m);
+    alarms = [a, ...alarms.where((x) => x.id != a.id)];
+    notifyListeners();
+    return a;
+  }
+
+  Future<void> removeAlarm(StopAlarm a) async {
+    try {
+      await api.delete('/passenger/stop-alarms/${a.id}');
+    } on ApiException catch (e) {
+      if (e.status != 404) rethrow; // already gone (it rang): just take it off the list
+    }
+    alarms = alarms.where((x) => x.id != a.id).toList();
+    notifyListeners();
+  }
+
   void addRecent(String from, String? to) {
     final t = (to == null || to.trim().isEmpty) ? null : to.trim();
     final f = from.trim();
@@ -722,6 +796,16 @@ class PassengerProvider extends ChangeNotifier {
             ..addAll(list.map(RecentSearch.fromJson).whereType<RecentSearch>());
         }
       }
+      final nums = await _storage.read(key: _numbersKey);
+      final decoded = nums == null ? null : jsonDecode(nums);
+      if (decoded is List) {
+        recentNumbers
+          ..clear()
+          ..addAll(decoded.whereType<String>());
+      }
+      final stops = await _storage.read(key: _stopsKey);
+      final saved = stops == null ? null : jsonDecode(stops);
+      if (saved is Map) saved.forEach((k, v) => myStops['$k'] = '$v');
       lastBusNumber ??= await _storage.read(key: _lastBusKey);
       notifyListeners();
     } catch (_) {
@@ -843,6 +927,7 @@ class PassengerProvider extends ChangeNotifier {
     _live.clear();
     _focus.clear();
     watch = null;
+    alarms = [];
     homeLoaded = false;
     homeError = null;
     name = '';

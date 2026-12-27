@@ -2,10 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../models/models.dart';
+import '../models/today.dart';
 import '../providers/session_provider.dart';
 import '../providers/trip_provider.dart';
+import '../services/location_tracker.dart';
 import '../theme/app_theme.dart';
+import '../utils/format.dart';
 import '../widgets/common.dart';
+import '../widgets/depth.dart';
+import '../widgets/today_card.dart';
 import '../widgets/trip_actions.dart';
 import 'start_trip_screen.dart';
 import 'tabs/profile_tab.dart';
@@ -18,16 +23,32 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _tab = 0;
+  DateTime _loadedAt = DateTime.now();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // After the first frame: loading notifies listeners, which must not happen during build.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) context.read<TripProvider>().loadHome();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Back in the app after a while: show fresh trips without a pull.
+    if (state != AppLifecycleState.resumed || DateTime.now().difference(_loadedAt) < const Duration(minutes: 1)) return;
+    _loadedAt = DateTime.now();
+    context.read<TripProvider>().loadHome();
   }
 
   @override
@@ -84,9 +105,10 @@ class _HomeTab extends StatelessWidget {
     final name = home?.name ?? user?.name ?? 'Crew';
     final firstName = name.trim().split(RegExp(r'\s+')).first;
     final role = trips.crewRole;
-    final depot = home?.depot ?? user?.depot;
     final staffId = (home?.staffId.isNotEmpty ?? false) ? home!.staffId : user?.staffId;
     final duty = trips.activeTrip;
+    final plan = trips.today;
+    final planBus = plan?.busId == null ? null : trips.busById(plan!.busId!);
 
     var step = 0;
     Widget item(Widget child) => FadeSlideIn(delay: FadeSlideIn.stagger(step++, stepMs: 70), child: child);
@@ -99,25 +121,32 @@ class _HomeTab extends StatelessWidget {
         Row(children: [
           const LogoTile(size: 36),
           const SizedBox(width: 10),
-          const Text('BUSMATE', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 2.2)),
-          const Spacer(),
+          const Expanded(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text('BUSMATE', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: 2.2)),
+            ),
+          ),
           // Emergencies outside a duty too (tap opens a sheet; sending needs a hold).
           SosButton(size: 44, busId: duty?.busId),
           const SizedBox(width: 4),
           const ThemeToggleButton(),
           IconButton(tooltip: 'Log out', icon: const Icon(Icons.logout_rounded), onPressed: () => confirmLogout(context)),
         ]),
-        const SizedBox(height: 14),
-        item(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('Hello, ${firstName.isEmpty ? 'Crew' : firstName}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 8),
-          Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            RoleBadge(role: role),
-            if (depot != null) _Fact(icon: Icons.warehouse_rounded, text: depot),
-            if (staffId != null && staffId.isNotEmpty) _Fact(icon: Icons.badge_outlined, text: staffId),
+        const SizedBox(height: 12),
+        BusScene(
+          height: 156,
+          label: trips.activeRoute?.number ?? plan?.routeNumber ?? 'BUSMATE',
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Hello, ${firstName.isEmpty ? 'Crew' : firstName}',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Colors.white)),
+            const SizedBox(height: 2),
+            Text([roleLabel(role), if (staffId != null && staffId.isNotEmpty) staffId].join(' '),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Color(0xFFD5DCEC))),
           ]),
-        ])),
-        const SizedBox(height: 16),
+        ),
+        const SizedBox(height: 14),
         if (trips.dutyNotice != null) ...[
           _NoticeBanner(text: trips.dutyNotice!, onClose: trips.clearNotice),
           const SizedBox(height: Ui.gap),
@@ -133,11 +162,11 @@ class _HomeTab extends StatelessWidget {
           const SizedBox(height: 16),
         ],
         if (duty != null)
-          item(_OnDutyCard(trip: duty, bus: trips.activeBus, route: trips.activeRoute, crowd: trips.crowd, onResume: trips.openDuty))
-        else ...[
-          if (trips.loading && home == null) const Padding(padding: EdgeInsets.all(32), child: Center(child: CircularProgressIndicator())),
-          item(_StartDutyCard(conductor: role == roleConductor)),
-        ],
+          item(_OnDutyCard(tracker: trips.tracker, trip: duty, bus: trips.activeBus, route: trips.activeRoute, crowd: trips.crowd, onResume: trips.openDuty))
+        else
+          item(_StartDutyCard(conductor: role == roleConductor, plan: plan, bus: planBus)),
+        const SizedBox(height: 14),
+        item(TodayTripsCard(plan: plan, failed: trips.todayFailed, onRetry: trips.loadToday)),
         const SizedBox(height: 18),
         Text(
           duty != null
@@ -164,21 +193,6 @@ class RoleBadge extends StatelessWidget {
       color: conductor ? eveningColor : context.amberText,
       icon: conductor ? Icons.confirmation_number_rounded : Icons.airline_seat_recline_normal_rounded,
     );
-  }
-}
-
-class _Fact extends StatelessWidget {
-  const _Fact({required this.icon, required this.text});
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Icon(icon, size: 15, color: context.hint),
-      const SizedBox(width: 4),
-      Text(text, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.hint)),
-    ]);
   }
 }
 
@@ -233,7 +247,8 @@ class _PendingTicketsCard extends StatelessWidget {
 
 /// On duty (the duty screen was put aside): bus, route, direction and RESUME.
 class _OnDutyCard extends StatelessWidget {
-  const _OnDutyCard({required this.trip, required this.bus, required this.route, required this.crowd, required this.onResume});
+  const _OnDutyCard({required this.tracker, required this.trip, required this.bus, required this.route, required this.crowd, required this.onResume});
+  final LocationTracker tracker;
   final Trip trip;
   final BusInfo? bus;
   final RouteInfo? route;
@@ -246,6 +261,8 @@ class _OnDutyCard extends StatelessWidget {
     final from = route?.startFor(trip.direction) ?? trip.from;
     final to = route?.destinationFor(trip.direction) ?? trip.to;
     final c = crowd;
+    final nextEta = tracker.nextStopEtaSeconds;
+    final endEta = tracker.destinationEtaSeconds;
     return Card(
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
@@ -279,6 +296,25 @@ class _OnDutyCard extends StatelessWidget {
               const SizedBox(height: 6),
               Text('$from → $to', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: context.amberText)),
             ],
+            if (tracker.nextStopName != null || endEta != null) ...[
+              const SizedBox(height: 12),
+              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (tracker.nextStopName != null)
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Next stop', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: hint)),
+                      const SizedBox(height: 2),
+                      Text('${tracker.nextStopName}${nextEta == null ? '' : ', ${minutesText(nextEta)}'}', style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                    ]),
+                  ),
+                if (endEta != null)
+                  Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                    Text('Reach last stop', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: hint)),
+                    const SizedBox(height: 4),
+                    FlapText(clockTime(DateTime.now().add(Duration(seconds: endEta))), size: 20),
+                  ]),
+              ]),
+            ],
             if (c != null) ...[
               const SizedBox(height: 10),
               Row(children: [
@@ -302,51 +338,55 @@ class _OnDutyCard extends StatelessWidget {
   }
 }
 
-/// START DUTY: opens the bus number / direction / checks screen.
+/// Next trip (start and reach time) with one big START DUTY key. Bus and direction are filled in already.
 class _StartDutyCard extends StatelessWidget {
-  const _StartDutyCard({required this.conductor});
+  const _StartDutyCard({required this.conductor, required this.plan, required this.bus});
   final bool conductor;
+  final TodayPlan? plan;
+
+  /// My planned bus, when it is in the depot's list.
+  final BusInfo? bus;
 
   @override
   Widget build(BuildContext context) {
-    final hint = context.hint;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: Stack(children: [
-        Positioned.fill(child: RoutePattern(color: BrandColors.amber.withValues(alpha: context.isDarkTheme ? 0.10 : 0.16))),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
+    final next = plan?.next;
+    final tomorrow = next == null ? plan?.tomorrow : null;
+    final trip = next ?? tomorrow;
+    return Tilt(
+      max: 0.05,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 18),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              const IconTile(icon: Icons.directions_bus_rounded, color: BrandColors.amber, size: 48, solid: true),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  const Text('Ready for duty?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
-                  const SizedBox(height: 2),
-                  Text(
-                    conductor
-                        ? 'Enter the bus number. If the driver is already on duty, you join the trip.'
-                        : 'Enter the bus number and pick the direction.',
-                    style: TextStyle(fontSize: 13, color: hint, height: 1.3),
-                  ),
-                ]),
+            if (trip != null)
+              NextTripBoard(trip: trip, tomorrow: next == null)
+            else ...[
+              const Text('Ready for duty?', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 3),
+              Text(
+                conductor ? 'Choose the bus. If the driver is already on duty, you join the trip.' : 'Choose the bus and the direction.',
+                style: TextStyle(fontSize: 14, color: context.hint, height: 1.35),
               ),
-            ]),
+            ],
             const SizedBox(height: 16),
             FilledButton.icon(
               style: FilledButton.styleFrom(
                 backgroundColor: BrandColors.green,
                 foregroundColor: Colors.white,
-                textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800, letterSpacing: 1.2),
+                minimumSize: const Size.fromHeight(64),
+                textStyle: const TextStyle(fontSize: 19, fontWeight: FontWeight.w900, letterSpacing: 0.6),
               ),
-              onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const StartDutyScreen())),
-              icon: const Icon(Icons.play_arrow_rounded, size: 26),
+              onPressed: () => pushOnce<void>(
+                context,
+                StartDutyScreen(bus: bus, direction: trip?.direction, routeId: trip?.routeId),
+              ),
+              icon: const Icon(Icons.play_arrow_rounded, size: 30),
               label: const Text('START DUTY'),
             ),
           ]),
         ),
-      ]),
+      ),
     );
   }
 }

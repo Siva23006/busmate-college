@@ -38,6 +38,8 @@ export interface Bus {
   depot: string | null;
   status: BusStatus;
   driver_id: number | null;
+  conductor_id?: number | null;
+  conductor_name?: string | null;
   /** Default route. */
   route_id: number | null;
   is_demo: boolean;

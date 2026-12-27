@@ -70,8 +70,12 @@ class CrowdChip extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(crowdIcon(c.level), size: large ? 15 : 13, color: color),
         const SizedBox(width: 5),
-        Text(c.percent != null ? '${c.percent}% · ${crowdText(c.level, c.levelText)}' : crowdText(c.level, c.levelText),
-            style: TextStyle(color: color, fontSize: large ? 12.5 : 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.2)),
+        Flexible(
+          child: Text(c.percent != null ? '${c.percent}% · ${crowdText(c.level, c.levelText)}' : crowdText(c.level, c.levelText),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: color, fontSize: large ? 12.5 : 11.5, fontWeight: FontWeight.w700, letterSpacing: 0.2)),
+        ),
       ]),
     );
   }
@@ -94,7 +98,10 @@ class BusClassChip extends StatelessWidget {
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Icon(c.isAc ? Icons.ac_unit_rounded : Icons.airline_seat_recline_normal_rounded, size: large ? 14 : 12, color: color),
         const SizedBox(width: 4),
-        Text(c.label, style: TextStyle(color: color, fontSize: large ? 12.5 : 11.5, fontWeight: FontWeight.w800)),
+        Flexible(
+          child: Text(c.label,
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontSize: large ? 12.5 : 11.5, fontWeight: FontWeight.w800)),
+        ),
       ]),
     );
   }

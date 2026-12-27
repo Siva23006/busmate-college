@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/app_theme.dart';
+import 'depth.dart';
 
 enum Level { good, warn, bad }
 
@@ -78,8 +79,8 @@ class BmCard extends StatelessWidget {
       child: Material(
         color: color ?? pal.card,
         clipBehavior: Clip.antiAlias,
-        shape: RoundedRectangleBorder(borderRadius: r, side: BorderSide(color: borderColor ?? pal.line)),
-        child: InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
+        shape: KeyBorder(radius: radius, side: BorderSide(color: borderColor ?? pal.line), depth: 4, edge: pal.dark ? const Color(0xFF05080F) : const Color(0xFFDCE2EC), shine: 0),
+        child: InkWell(onTap: onTap, child: Padding(padding: padding.add(const EdgeInsets.only(bottom: 3)), child: child)),
       ),
     );
   }

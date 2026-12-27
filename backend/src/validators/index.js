@@ -56,6 +56,7 @@ const busCreate = z.object({
   depot: optText(100),
   status: busStatus.optional(),
   driver_id: optionalId,
+  conductor_id: optionalId,
   route_id: optionalId,
 });
 const busUpdate = busCreate.partial();
@@ -142,6 +143,8 @@ const dutyStart = z.object({
   isAc: z.boolean().optional(),
   // Face photo from the front camera: a JPEG, base64, at most ~280 KB.
   photo: dutyPhoto.optional(),
+  // What the phone's face detector found: OK = one clear face, eyes open, looking at the phone.
+  faceCheck: z.enum(['OK', 'NOT_CHECKED']).optional(),
 }).refine((v) => v.busId || v.busNumber, { message: 'Enter the bus number' });
 const ticketType = z.enum(['REGULAR', 'CONCESSION', 'PASS', 'LUGGAGE', 'FREE']);
 const tickets = z.object({
@@ -179,6 +182,16 @@ const drivingEvents = z.object({
 const passengerStopsQuery = z.object({ q: z.string().trim().max(100).optional(), lat: lat.optional(), lng: lng.optional() });
 const searchQuery = z.object({ from: text(100), to: z.string().trim().max(100).optional() });
 const busNumberQuery = z.object({ number: z.string().trim().min(2).max(30) });
+const routeLiveQuery = z.object({
+  number: z.string().trim().min(1).max(20).regex(/^[A-Za-z0-9 -]+$/, 'Enter a bus number such as 200'),
+  stop: z.string().trim().max(100).optional(),
+});
+const stopAlarmCreate = z.object({
+  stopId: id,
+  direction,
+  alertMinutes: z.coerce.number().int().min(1).max(60).default(10),
+  everyBus: z.boolean().default(false),
+});
 const watchCreate = z.object({
   busId: id,
   boardingStopId: id.optional().nullable(),
@@ -360,7 +373,7 @@ module.exports = {
   driverCreate, driverUpdate, signup,
   tripStart, tripEnd, tripsQuery, location, locationBatch,
   dutyStart, tickets, crowdAdjust, drivingEvents,
-  passengerStopsQuery, searchQuery, busNumberQuery, watchCreate, watchUpdate, passengerSos, passengerLocation,
+  passengerStopsQuery, searchQuery, busNumberQuery, routeLiveQuery, stopAlarmCreate, watchCreate, watchUpdate, passengerSos, passengerLocation,
   lostCreate, lostQuery, lostUpdate, passengersQuery, passengerUpdate, scheduleCreate, scheduleUpdate,
   fcmToken, notificationPrefs, alertSettings, sos, driverDelay, reportQuery, updateMe, chooseStop, chooseBus,
 };

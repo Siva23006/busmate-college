@@ -64,7 +64,14 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   const stops = imp.body.route.stops;
   const S = Object.fromEntries(stops.map((s) => [s.stop_name, s]));
 
-  const bus = (await call('POST', '/buses', admin, { bus_number: 'TN 01 N 1234', seats: 5, capacity: 10, bus_type: 'TOWN', route_id: route.id })).body.bus;
+  const noSeats = await call('POST', '/buses', admin, { bus_number: 'TN 01 N 9999', route_id: route.id });
+  ok(noSeats.status === 400 && /seats, total capacity, bus type/.test(noSeats.body.error.message), 'a bus cannot get a route before seats, capacity and bus type are entered', noSeats.body.error.message);
+  const smallCap = await call('POST', '/buses', admin, { bus_number: 'TN 01 N 9998', seats: 40, capacity: 10, service_class: 'ORDINARY' });
+  ok(smallCap.status === 400, 'capacity smaller than the seats is refused');
+  const bare = (await call('POST', '/buses', admin, { bus_number: 'TN 01 N 9997' })).body.bus;
+  ok((await call('PUT', `/buses/${bare.id}`, admin, { route_id: route.id })).status === 400, 'editing: a route still needs the capacity first');
+  await call('DELETE', `/buses/${bare.id}`, admin);
+  const bus = (await call('POST', '/buses', admin, { bus_number: 'TN 01 N 1234', seats: 5, capacity: 10, bus_type: 'TOWN', service_class: 'ORDINARY', route_id: route.id })).body.bus;
   ok(bus && bus.seats === 5, 'admin adds bus TN 01 N 1234 (5 seats, 10 capacity for the test)');
   const up = await call('POST', `/routes/${route.id}/schedules`, admin, { direction: 'UP', departure_time: clock(-3), bus_id: bus.id });
   const down = await call('POST', `/routes/${route.id}/schedules`, admin, { direction: 'DOWN', departure_time: clock(-15) });
@@ -72,6 +79,10 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   const drv = await call('POST', '/drivers', admin, { name: 'Murugan', email: 'murugan@depot.test', password: 'Driver@123', employee_id: 'TNSTC-D101', crew_role: 'DRIVER', phone: '9000000001' });
   const con = await call('POST', '/drivers', admin, { name: 'Selvi', email: 'selvi@depot.test', password: 'Conductor@1', employee_id: 'TNSTC-C202', crew_role: 'CONDUCTOR', phone: '9000000002' });
   ok(drv.status === 201 && con.status === 201 && con.body.driver.crew_role === 'CONDUCTOR', 'admin adds a driver and a conductor');
+  const wrongPlace = await call('PUT', `/buses/${bus.id}`, admin, { driver_id: con.body.driver.id });
+  ok(wrongPlace.status === 400, 'a conductor cannot be set as the driver of a bus');
+  const crewSet = await call('PUT', `/buses/${bus.id}`, admin, { driver_id: drv.body.driver.id, conductor_id: con.body.driver.id });
+  ok(crewSet.status === 200 && crewSet.body.bus.conductor_name === 'Selvi' && crewSet.body.bus.driver_name === 'Murugan', 'admin gives the bus its regular driver and conductor');
 
   // ---------- Passenger signs up and searches ----------
   const su = await call('POST', '/auth/signup', null, { name: 'Priya R', phone: '+91 98400 12345', email: 'priya@mail.test', password: 'Priya@1234' });
@@ -94,18 +105,45 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   ok(!!dTok && cTok.user.crew.crewRole === 'CONDUCTOR', 'driver and conductor log in with staff ID');
   const home = await call('GET', '/crew/home', dTok);
   ok(home.status === 200 && home.body.buses.length === 1 && !home.body.duty, 'crew home lists buses, no duty yet');
+  const td = await call('GET', '/crew/today', dTok);
+  ok(td.status === 200 && td.body.assigned && td.body.bus.busNumber === 'TN 01 N 1234' && td.body.trips.length === 1 && td.body.trips[0].status === 'NEXT' && td.body.trips[0].minutes === 20 && td.body.trips[0].to === 'Broadway',
+    "crew app: today's trips with the time to reach", JSON.stringify(td.body.trips.map((x) => [x.status, x.minutes, x.to])));
+  ok((await call('GET', '/crew/today', pax)).status === 403, "passengers cannot open the crew's trips");
+
+  // ---------- Search by bus number "57" and route alarms ----------
+  const rl0 = await call('GET', '/passenger/route-live?number=57&stop=Perambur', pax);
+  ok(rl0.body.routes.length === 1 && rl0.body.routes[0].running.length === 0 && rl0.body.routes[0].upcoming.some((x) => x.direction === 'UP' && x.busNumber === 'TN 01 N 1234' && x.late),
+    'number 57: no bus started yet, the departure is listed as upcoming');
+  ok((await call('GET', '/passenger/route-live?number=5', pax)).body.suggestions[0].number === '57', 'number 5: suggests 57');
+  ok((await call('GET', '/passenger/route-live?number=%27%3B--', pax)).status === 400, 'an invalid number is refused');
+  ok((await call('GET', '/passenger/bus-by-number?number=57', pax)).body.buses[0].routeNumber === '57', 'find bus by "57" works without the TN number');
+  const twice = await Promise.all([1, 2, 3].map(() => call('POST', '/passenger/stop-alarms', pax, { stopId: S.Perambur.id, direction: 'UP', alertMinutes: 5 })));
+  const al = await call('GET', '/passenger/stop-alarms', pax);
+  ok(twice.every((x) => x.status === 201) && al.body.alarms.length === 1 && al.body.alarms[0].stopName === 'Perambur', 'alarm for any 57 bus near Perambur; tapping three times makes one alarm');
+  ok((await call('POST', '/passenger/stop-alarms', pax, { stopId: S.Redhills.id, direction: 'UP' })).status === 400, 'no alarm at the stop where buses start');
+  ok((await call('POST', '/passenger/stop-alarms', pax, { stopId: 999999, direction: 'UP' })).status === 404, 'alarm for an unknown stop is refused');
+  const gone = await call('POST', '/passenger/stop-alarms', pax, { stopId: S.Madhavaram.id, direction: 'UP' });
+  ok((await call('DELETE', `/passenger/stop-alarms/${gone.body.alarm.id}`, pax)).status === 204 && (await call('DELETE', '/passenger/stop-alarms/999999', pax)).status === 404, 'alarm removed; removing a wrong one is refused');
+
   // Passenger waits at Puzhal (alert set before the bus starts); 10-minute "bus coming" alert.
-  const w = await call('POST', '/passenger/watch', pax, { busId: bus.id, boardingStopId: S.Puzhal.id, destinationStopId: S.Perambur.id, alertMinutes: 10, alertKm: 2 });
+  const ws = await Promise.all([1, 2, 3].map(() => call('POST', '/passenger/watch', pax, { busId: bus.id, boardingStopId: S.Puzhal.id, destinationStopId: S.Perambur.id, alertMinutes: 10, alertKm: 2 })));
+  const activeW = (await q('SELECT id FROM passenger_watches WHERE active'))[0];
+  const w = ws.find((x) => x.body.watch && String(x.body.watch.id) === String(activeW.id));
+  ok((await q('SELECT id FROM passenger_watches WHERE active')).length === 1, 'tapping "Save alert" three times leaves one alert');
   ok(w.status === 201 && !w.body.watch.trip_id, 'passenger sets alert before the bus starts: waiting at Puzhal, getting down at Perambur');
   const FACE = '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZPNS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAIAAgDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDVoooriO8//9k='; // tiny JPEG standing in for the driver's selfie
   const notJpeg = await call('POST', '/crew/duty/start', dTok, { busNumber: 'tn-01-n-1234', direction: 'UP', photo: 'iVBORw0KGgoAAAANSUhEUg==' });
   ok(notJpeg.status === 400, 'duty start refuses a photo that is not a JPEG');
-  const duty = await call('POST', '/crew/duty/start', dTok, { busNumber: 'tn-01-n-1234', direction: 'UP', serviceClass: 'ULTRA_DELUXE', isAc: true, photo: FACE });
+  // Double tap on START DUTY: both requests arrive together, one trip must exist.
+  const both = await Promise.all([1, 2].map(() => call('POST', '/crew/duty/start', dTok, { busNumber: 'tn-01-n-1234', direction: 'UP', serviceClass: 'ULTRA_DELUXE', isAc: true, photo: FACE, faceCheck: 'OK' })));
+  const duty = both.find((x) => x.status === 201) || both[0];
+  ok(both.every((x) => x.status === 200 || x.status === 201) && (await q(`SELECT id FROM trips WHERE status = 'ACTIVE'`)).length === 1,
+    'double tap on START DUTY gives one trip, no error', both.map((x) => `${x.status} ${x.body.error ? x.body.error.message : ''}`).join(' | '));
   ok(duty.status === 201 && duty.body.trip.status === 'ACTIVE' && duty.body.trip.schedule_id, 'driver starts duty by bus number; matched to the timetable departure');
   const trip = duty.body.trip;
   const join = await call('POST', '/crew/duty/start', cTok.token, { busNumber: 'TN01N1234' });
   const photos = await call('GET', `/trips/${duty.body.trip.id}/photos`, admin);
-  ok(photos.status === 200 && photos.body.photos.length === 1 && photos.body.photos[0].dataUrl.startsWith('data:image/jpeg;base64,/9j/'),
+  ok(photos.status === 200 && photos.body.photos.length >= 1 && photos.body.photos[0].faceCheck === 'OK' && photos.body.photos[0].dataUrl.startsWith('data:image/jpeg;base64,/9j/'),
     "the depot sees the driver's face photo from duty start");
   ok((await call('GET', `/trips/${duty.body.trip.id}/photos`, pax)).status === 403, 'passengers cannot see crew photos');
   ok(duty.body.trip.service_class === 'ULTRA_DELUXE' && duty.body.trip.is_ac === true, 'driver picks the bus type at duty start: AC Ultra Deluxe');
@@ -179,6 +217,14 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
     'nearby: bus coming to Perambur towards Broadway, with ETA and crowd', JSON.stringify(n0s && n0s.buses.map((x) => [x.busNumber, x.towards, x.etaToStop])));
   for (let lat = 13.143; lat <= 13.1435; lat += 0.003) r = await send(lat);
   await new Promise((res) => setTimeout(res, 600)); // notifications are written in the background
+  const routeAlarm = await q(`SELECT title, message FROM notifications WHERE title LIKE '%is near Perambur%'`);
+  ok(routeAlarm.length === 1 && (await call('GET', '/passenger/stop-alarms', pax)).body.alarms.length === 0, 'route alarm rang once near Perambur, then switched off', routeAlarm[0] && routeAlarm[0].message);
+  const rl1 = await call('GET', '/passenger/route-live?number=57&stop=Broadway', pax);
+  const run1 = rl1.body.routes[0].running[0];
+  ok(run1 && run1.etaToStop && run1.towards === 'Broadway' && run1.place && run1.place.next === 'Perambur' && !rl1.body.routes[0].upcoming.some((x) => x.direction === 'UP'),
+    'number 57 now shows the running bus and where it is', run1 && `${run1.place.text}, ${run1.etaToStop.seconds}s`);
+  const rl2 = await call('GET', '/passenger/route-live?number=57&stop=Puzhal', pax);
+  ok(rl2.body.routes[0].running[0].passedStop === true, 'a bus that already crossed my stop says so');
   const alarm = await q(`SELECT title FROM notifications WHERE type = 'STOP_ALERT'`);
   ok(alarm.length === 1, 'stop alarm rings ~2 km before Perambur', alarm[0] && alarm[0].title);
 
@@ -213,11 +259,22 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   ok(off.length === 1, 'bus marked offline after 3 min silence (last location kept)');
   await send(13.152); // back online
 
+  // Location switched off: depot told at once, and again after 10 minutes.
+  await call('POST', '/tracking/signal', dTok, { busId: bus.id, tripId: trip.id, kind: 'GPS_OFF' });
+  await opsService.checkLocationStillOff();
+  const off1 = (await q(`SELECT 1 FROM alerts WHERE type = 'LOCATION_OFF'`)).length;
+  await q(`UPDATE trip_events SET started_at = now() - interval '11 minutes' WHERE type = 'LOCATION_OFF' AND ended_at IS NULL`);
+  await opsService.checkLocationStillOff(); await opsService.checkLocationStillOff();
+  const off2 = await q(`SELECT message FROM alerts WHERE type = 'LOCATION_OFF' ORDER BY id`);
+  ok(off2.length === off1 + 1 && /still OFF/.test(off2[off2.length - 1].message), 'location off for 10 minutes: one more depot alert to call the crew', off2[off2.length - 1].message);
+  await call('POST', '/tracking/signal', dTok, { busId: bus.id, tripId: trip.id, kind: 'GPS_ON' });
+
   // ---------- Safety ----------
   const brake = await call('POST', '/crew/driving-events', dTok, { tripId: trip.id, events: [{ type: 'HARSH_BRAKE', value: 5.2, speedKmh: 38, latitude: 13.152, longitude: 80.2 }] });
   ok(brake.status === 201 && (await q(`SELECT 1 FROM alerts WHERE type = 'HARSH_DRIVING'`)).length === 1, 'sudden braking recorded and depot alerted');
   t += 15000;
   await call('POST', '/tracking/location', dTok, { busId: bus.id, tripId: trip.id, latitude: 13.153, longitude: 80.2, accuracy: 8, speed: 25, timestamp: t });
+  await new Promise((r) => setTimeout(r, 200)); // saved in the background
   ok((await q(`SELECT 1 FROM driving_events WHERE type = 'OVERSPEED'`)).length === 1, 'overspeed (90 km/h > limit) logged for the behaviour report');
   const dl = await call('POST', '/crew/delay', dTok, { busId: bus.id, kind: 'BREAKDOWN', minutes: 20, note: 'Tyre puncture' });
   await new Promise((r) => setTimeout(r, 500)); // notifications are sent in the background
@@ -249,12 +306,14 @@ const clock = (minsFromNow) => new Intl.DateTimeFormat('en-GB', {
   const stats = await call('GET', '/dashboard/stats', admin);
   ok(stats.body.stats.total_passengers === 1 && stats.body.stats.passengers_today === 6 && stats.body.stats.open_lost_items === 0, 'dashboard numbers', JSON.stringify({ onboard: stats.body.stats.onboard_now, tracking: stats.body.stats.passengers_tracking }));
   const pl = await call('GET', '/passengers', admin);
-  ok(pl.body.passengers.length === 1 && pl.body.passengers[0].trips_tracked === 1, 'passengers list');
+  ok(pl.body.passengers.length === 1 && pl.body.passengers[0].trips_tracked === 3, 'passengers list');
 
   // ---------- End of duty ----------
   const cEnd = await call('POST', '/crew/duty/end', cTok.token, { tripId: trip.id });
   ok(cEnd.body.ended === false, 'conductor ends duty: trip continues with the driver');
-  const dEnd = await call('POST', '/crew/duty/end', dTok, { tripId: trip.id });
+  const ends = await Promise.all([1, 2].map(() => call('POST', '/crew/duty/end', dTok, { tripId: trip.id })));
+  ok(ends.every((x) => x.status < 500), 'double END does not crash', ends.map((x) => x.status).join(','));
+  const dEnd = ends.find((x) => x.status === 200 && x.body.ended) || ends[0];
   ok(dEnd.body.ended === true && dEnd.body.trip.status === 'COMPLETED', 'driver ends duty: trip completed');
   const wa = await q('SELECT active FROM passenger_watches');
   ok(wa.every((x) => !x.active), 'passenger alerts end with the trip');

@@ -21,6 +21,8 @@ dependencies:
   google_maps_flutter: ^2.18.1
   image_picker: ^1.1.2 # front-camera face photo at duty start
   sensors_plus: ^6.1.1 # motion sensor: sudden braking / acceleration (driver's phone, only while moving)
+  google_mlkit_face_detection: ^1.0.3
+  flutter_local_notifications: ^19.5.0 # 20+ needs a newer Android SDK than the project uses
 dev_dependencies:
   flutter_test:
     sdk: flutter

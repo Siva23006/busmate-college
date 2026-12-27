@@ -35,6 +35,7 @@ export function DutyPhotos({ tripId, compact, className }: { tripId: number; com
           {!compact && (
             <div className="mt-1 max-w-[80px] text-[11px] leading-tight">
               <div className="truncate font-semibold">{p.name}</div>
+              <div className={p.faceCheck === "OK" ? "font-semibold text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400"}>{p.faceCheck === "OK" ? "Face found" : "Not checked"}</div>
               <div className="text-muted">{p.crewRole === "CONDUCTOR" ? "Conductor" : "Driver"} · {clock(p.takenAt)}</div>
             </div>
           )}
@@ -47,6 +48,7 @@ export function DutyPhotos({ tripId, compact, className }: { tripId: number; com
             <img src={open.dataUrl} alt={`Duty photo of ${open.name}`} className="max-h-[70vh] w-full rounded-xl object-contain" />
             <figcaption className="mt-2 text-center text-[13px]">
               <span className="font-semibold">{open.name}</span> · {open.staffId} · {open.crewRole === "CONDUCTOR" ? "Conductor" : "Driver"} · taken {clock(open.takenAt)}
+              <span className="text-muted block text-xs">{open.faceCheck === "OK" ? "The phone found one clear face, eyes open." : "The phone did not check this photo."} Compare it with the staff record.</span>
             </figcaption>
           </figure>
         </div>

@@ -342,6 +342,18 @@ class _ActiveTripScreenState extends State<ActiveTripScreen> {
               ]),
             ],
           ]),
+          if (info.arriveAt != null) ...[
+            const SizedBox(height: 10),
+            Row(children: [
+              const Icon(Icons.flag_rounded, size: 18, color: BrandColors.green),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('Reach ${info.to}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
+              ),
+              const SizedBox(width: 8),
+              Text(clockTime(info.arriveAt), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w900, color: BrandColors.green)),
+            ]),
+          ],
           const SizedBox(height: 10),
           CrowdRow(crowd: trips.crowd),
           const SizedBox(height: 10),

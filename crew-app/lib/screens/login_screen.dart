@@ -5,6 +5,7 @@ import '../core/api_client.dart';
 import '../providers/session_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
+import '../widgets/depth.dart';
 import '../widgets/password_dialogs.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -21,6 +22,7 @@ class _LoginScreenState extends State<LoginScreen> {
   String? _error;
 
   Future<void> _submit() async {
+    if (_busy) return; // double tap
     if (_id.text.trim().isEmpty || _password.text.isEmpty) {
       setState(() => _error = 'Enter your staff ID and password.');
       return;
@@ -68,8 +70,14 @@ class _LoginScreenState extends State<LoginScreen> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 440),
                     child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                      const FadeSlideIn(child: Brand(size: 0.9)),
-                      const SizedBox(height: 36),
+                      const BusScene(
+                        height: 184,
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text('BusMate Crew', style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: Colors.white)),
+                          Text('For drivers and conductors', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600, color: Color(0xFFD5DCEC))),
+                        ]),
+                      ),
+                      const SizedBox(height: 18),
                       FadeSlideIn(
                         delay: const Duration(milliseconds: 120),
                         child: Card(
@@ -78,21 +86,21 @@ class _LoginScreenState extends State<LoginScreen> {
                             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                               const Text('Crew login', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
                               const SizedBox(height: 2),
-                              Text('Drivers and conductors: sign in with the staff ID given by your depot.', style: TextStyle(fontSize: 12, color: hint)),
+                              Text('Use the staff ID your depot gave you.', style: TextStyle(fontSize: 14, color: hint)),
                               const SizedBox(height: 18),
                               if (_error != null || message != null) ...[ErrorBanner(_error ?? message!), const SizedBox(height: 14)],
                               TextField(
                                 controller: _id,
                                 textInputAction: TextInputAction.next,
                                 autocorrect: false,
-                                style: const TextStyle(fontSize: 15),
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
                                 decoration: const InputDecoration(labelText: 'Staff ID or email', prefixIcon: Icon(Icons.badge_outlined, size: 20)),
                               ),
                               const SizedBox(height: 12),
                               TextField(
                                 controller: _password,
                                 obscureText: _hide,
-                                style: const TextStyle(fontSize: 15),
+                                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
                                 onSubmitted: (_) => _submit(),
                                 decoration: InputDecoration(
                                   labelText: 'Password',

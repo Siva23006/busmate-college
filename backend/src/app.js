@@ -2,6 +2,7 @@ const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
 const morgan = require('morgan');
+const compression = require('compression');
 const rateLimit = require('express-rate-limit');
 const env = require('./config/env');
 const routes = require('./routes');
@@ -16,6 +17,7 @@ app.use(cors({
   origin: (origin, cb) => cb(null, !origin || env.corsOrigins.includes(origin)),
   credentials: true,
 }));
+app.use(compression()); // route lines and stop lists shrink ~8x: faster on weak mobile data
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 app.use(morgan(env.isProd ? 'combined' : 'dev'));

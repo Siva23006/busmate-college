@@ -34,7 +34,7 @@ router.get('/health', h(async (_req, res) => {
 }));
 
 // ---------- Auth ----------
-// Login: 10 tries per account per 15 min (stops password guessing) and 100 per IP (shared mobile IPs).
+// Login: 10 tries per account per 15 min (stops password guessing) and 1000 per IP (shared mobile IPs).
 // Behind Render's proxies many phones can appear as one IP, so this cap is high; the
 // per-account limit below is what stops password guessing.
 const loginIp = rateLimit({ windowMs: 15 * 60 * 1000, limit: 1000, standardHeaders: true, legacyHeaders: false,
@@ -130,6 +130,7 @@ router.post('/tracking/batch', DRIVER, trackingLimiter, validate({ body: v.locat
 
 // ---------- Crew app (drivers and conductors) ----------
 router.get('/crew/home', DRIVER, h(crew.home));
+router.get('/crew/today', DRIVER, h(crew.today));
 router.get('/crew/trips', DRIVER, h(crew.myTrips));
 router.post('/crew/duty/start', DRIVER, validate({ body: v.dutyStart }), h(crew.startDuty));
 router.post('/crew/duty/end', DRIVER, validate({ body: v.tripEnd }), h(crew.endDuty));
@@ -149,6 +150,10 @@ router.get('/passenger/routes/:id/timetable', ANY, validate({ params: v.idParam,
 router.get('/passenger/nearby', ANY, validate({ query: v.nearbyQuery }), h(pax.nearby));
 router.get('/passenger/search', ANY, validate({ query: v.searchQuery }), h(pax.search));
 router.get('/passenger/bus-by-number', ANY, validate({ query: v.busNumberQuery }), h(pax.busByNumber));
+router.get('/passenger/route-live', ANY, validate({ query: v.routeLiveQuery }), h(pax.routeLive));
+router.get('/passenger/stop-alarms', PASSENGER, h(pax.listAlarms));
+router.post('/passenger/stop-alarms', PASSENGER, validate({ body: v.stopAlarmCreate }), h(pax.createAlarm));
+router.delete('/passenger/stop-alarms/:id', PASSENGER, byId, h(pax.removeAlarm));
 router.get('/passenger/bus/:id', ANY, byId, h(pax.bus));
 router.post('/passenger/watch', PASSENGER, validate({ body: v.watchCreate }), h(pax.createWatch));
 router.put('/passenger/watch/:id', PASSENGER, validate({ params: v.idParam, body: v.watchUpdate }), h(pax.updateWatch));

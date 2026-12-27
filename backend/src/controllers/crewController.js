@@ -12,6 +12,7 @@ const tripState = require('../services/tripState');
 const alertService = require('../services/alertService');
 const settingsService = require('../services/settingsService');
 const realtime = require('../services/realtime');
+const ops = require('../services/opsService');
 
 /** GET /crew/home : profile, current duty (with route) and the bus list to choose from. */
 async function home(req, res) {
@@ -45,13 +46,13 @@ async function home(req, res) {
 
 /** POST /crew/duty/start { busNumber | busId, direction, routeId? } */
 async function startDuty(req, res) {
-  const { photo, ...duty } = req.valid.body;
+  const { photo, faceCheck, ...duty } = req.valid.body;
   const result = await crewService.startDuty(req.user, duty);
   if (photo) {
     const crew = await crewService.crewForUser(req.user);
     const buf = Buffer.from(photo, 'base64');
-    await db.query('INSERT INTO duty_photos (trip_id, crew_id, bytes, photo) VALUES ($1,$2,$3,$4)',
-      [result.trip.id, crew.id, buf.length, buf]);
+    await db.query('INSERT INTO duty_photos (trip_id, crew_id, bytes, photo, face_check) VALUES ($1,$2,$3,$4,$5)',
+      [result.trip.id, crew.id, buf.length, buf, faceCheck || 'NOT_CHECKED']);
   }
   const bus = await busModel.findById(result.trip.bus_id);
   res.status(result.resumed || result.joined ? 200 : 201).json({
@@ -177,15 +178,76 @@ async function myTrips(req, res) {
 /** GET /trips/:id/photos (depot): the crew's duty-start face photos for a trip. */
 async function tripPhotos(req, res) {
   const { rows } = await db.query(
-    `SELECT p.id, p.taken_at, p.photo, d.employee_id, d.crew_role, u.name
+    `SELECT p.id, p.taken_at, p.photo, p.face_check, d.employee_id, d.crew_role, u.name
        FROM duty_photos p JOIN drivers d ON d.id = p.crew_id JOIN users u ON u.id = d.user_id
       WHERE p.trip_id = $1 ORDER BY p.taken_at`, [req.valid.params.id]);
   res.json({
     photos: rows.map((r) => ({
-      id: Number(r.id), takenAt: r.taken_at, name: r.name, staffId: r.employee_id, crewRole: r.crew_role,
+      id: Number(r.id), takenAt: r.taken_at, name: r.name, staffId: r.employee_id, crewRole: r.crew_role, faceCheck: r.face_check || 'NOT_CHECKED',
       dataUrl: `data:image/jpeg;base64,${r.photo.toString('base64')}`,
     })),
   });
 }
 
-module.exports = { tripPhotos, home, startDuty, endDuty, locationBatch, issueTickets, adjustCrowd, crowdLevel, tripTickets, drivingEvents, myTrips };
+/**
+ * GET /crew/today : "Today's trips for you". The departures planned for this crew member's bus today
+ * (the bus the depot gave them, else the last one they worked on), each with its time to reach the
+ * last stop and whether it is done, running, next or later, plus what they have done so far.
+ */
+async function today(req, res) {
+  const crew = await crewService.crewForUser(req.user);
+  const day = ops.dayIn();
+  const { rows: regular } = await db.query(
+    'SELECT id FROM buses WHERE driver_id = $1 OR conductor_id = $1 ORDER BY bus_number LIMIT 1', [crew.id]);
+  let assigned = true;
+  let busId = regular[0] && regular[0].id;
+  if (!busId) {
+    assigned = false;
+    const { rows: last } = await db.query(
+      `SELECT t.bus_id FROM trip_crew tc JOIN trips t ON t.id = tc.trip_id
+        WHERE tc.crew_id = $1 AND tc.joined_at > now() - interval '14 days' ORDER BY tc.joined_at DESC LIMIT 1`, [crew.id]);
+    busId = last[0] && last[0].bus_id;
+  }
+  const { rows: done } = await db.query(
+    `SELECT count(*) FILTER (WHERE t.status = 'COMPLETED')::int AS trips,
+            COALESCE(sum(t.distance_meters) FILTER (WHERE t.status = 'COMPLETED'), 0)::float AS meters,
+            COALESCE(sum(EXTRACT(EPOCH FROM (COALESCE(tc.left_at, t.end_time, now()) - tc.joined_at))), 0)::int AS seconds
+       FROM trip_crew tc JOIN trips t ON t.id = tc.trip_id WHERE tc.crew_id = $1 AND t.trip_date = $2`, [crew.id, day]);
+  const summary = { tripsDone: done[0].trips, km: Math.round(done[0].meters / 100) / 10, minutes: Math.round(done[0].seconds / 60) };
+  if (!busId) { res.json({ bus: null, assigned: false, trips: [], summary }); return; }
+
+  const bus = await busModel.findById(busId);
+  const { rows } = await db.query(
+    `SELECT s.id, s.direction, s.departure_time, s.route_id, r.route_number, r.route_name, r.start_location, r.destination,
+            (SELECT COALESCE(max(minutes_from_start), 0) FROM stops WHERE route_id = r.id)::int AS total,
+            t.id AS trip_id, t.status AS trip_status
+       FROM route_schedules s JOIN routes r ON r.id = s.route_id
+       LEFT JOIN LATERAL (SELECT id, status FROM trips WHERE schedule_id = s.id AND trip_date = $2 ORDER BY id DESC LIMIT 1) t ON TRUE
+      WHERE s.bus_id = $1 AND s.active AND r.active ORDER BY s.departure_time`, [busId, day]);
+  const now = Date.now();
+  let nextGiven = false;
+  const trips = rows.map((s) => {
+    const departure = ops.zonedDateTime(day, s.departure_time);
+    let status = 'LATER';
+    if (s.trip_status === 'ACTIVE') status = 'RUNNING';
+    else if (s.trip_status === 'COMPLETED') status = 'DONE';
+    else if (departure.getTime() < now - 90 * 60000) status = 'MISSED';
+    else if (!nextGiven) { status = 'NEXT'; nextGiven = true; }
+    return {
+      scheduleId: Number(s.id), routeId: Number(s.route_id), routeNumber: s.route_number, routeName: s.route_name, direction: s.direction,
+      from: s.direction === 'DOWN' ? s.destination : s.start_location, to: s.direction === 'DOWN' ? s.start_location : s.destination,
+      departure, arrival: new Date(departure.getTime() + s.total * 60000), minutes: s.total, status,
+    };
+  });
+  // Nothing left today: show the first trip of tomorrow.
+  const first = !trips.some((t) => t.status === 'NEXT' || t.status === 'RUNNING') ? trips[0] : null;
+  const tomorrow = first && { ...first, status: 'LATER', departure: new Date(first.departure.getTime() + 86400000), arrival: new Date(first.arrival.getTime() + 86400000) };
+  res.json({
+    tomorrow: tomorrow || null,
+    bus: { id: Number(bus.id), busNumber: bus.bus_number, routeNumber: bus.route_number, seats: bus.seats, capacity: bus.capacity,
+      serviceClass: bus.service_class, isAc: bus.is_ac },
+    assigned, trips, summary,
+  });
+}
+
+module.exports = { today, tripPhotos, home, startDuty, endDuty, locationBatch, issueTickets, adjustCrowd, crowdLevel, tripTickets, drivingEvents, myTrips };

@@ -37,6 +37,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:sensors_plus/sensors_plus.dart';
 
+import 'location_alarm.dart';
 import 'ticket_queue.dart';
 
 /// Keys shared between the app and the background task (FlutterForegroundTask.saveData).
@@ -167,6 +168,10 @@ class TrackingTaskHandler extends TaskHandler {
   /// The app ended the duty on purpose (END / LEAVE DUTY / logout): no APP_STOPPED signal.
   bool _endedByApp = false;
   bool _gpsOn = true;
+
+  /// Rings when Location stays off for 5 minutes during a duty (driver and conductor phones).
+  final _locationAlarm = LocationAlarm();
+  bool _checkingLocation = false;
 
   Position? _lastFix;
   DateTime? _lastFixAt;
@@ -322,7 +327,7 @@ class TrackingTaskHandler extends TaskHandler {
       _toMain({'type': 'gpsOff'});
       FlutterForegroundTask.updateService(
         notificationTitle: 'BusMate: Location is OFF',
-        notificationText: 'Turn Location on. The depot has been told.',
+        notificationText: 'Turn Location on. The depot has been told. An alarm rings after 5 min.',
       );
     }
   }
@@ -402,6 +407,7 @@ class TrackingTaskHandler extends TaskHandler {
   void onRepeatEvent(DateTime timestamp) {
     if (_stopped) return;
     _flushSignals();
+    _watchLocation();
     if (_gpsOn && _sub == null) _subscribe();
 
     final now = DateTime.now();
@@ -440,6 +446,27 @@ class TrackingTaskHandler extends TaskHandler {
     _maybeFlushTickets();
 
     if (_pointsDirty && (_lastPersist == null || now.difference(_lastPersist!) >= _persistEvery)) _persistPoints();
+  }
+
+  /// Asks the phone itself whether Location is on (an on/off event can be missed) and rings after 5 min off.
+  Future<void> _watchLocation() async {
+    if (_checkingLocation) return;
+    _checkingLocation = true;
+    try {
+      final on = await Geolocator.isLocationServiceEnabled().timeout(const Duration(seconds: 5));
+      if (_stopped) return;
+      _onGpsChanged(on);
+    } catch (_) {/* keep the last known state */} finally {
+      _checkingLocation = false;
+    }
+    if (_stopped || _endedByApp) return;
+    final minutes = await _locationAlarm.tick(_gpsOn);
+    if (minutes != null) {
+      FlutterForegroundTask.updateService(
+        notificationTitle: 'BusMate: Location is OFF for $minutes min',
+        notificationText: 'Turn Location on now. Passengers cannot see your bus.',
+      );
+    }
   }
 
   /// One fresh GPS reading when there has been no fix for a while.
@@ -1091,6 +1118,7 @@ class TrackingTaskHandler extends TaskHandler {
       case 'ending':
         _endedByApp = true;
         _stopSensors();
+        _locationAlarm.clear();
       case 'netBack':
         _onNetworkBack();
       case 'flushTickets':
@@ -1109,6 +1137,7 @@ class TrackingTaskHandler extends TaskHandler {
     _serviceSub = null;
     await _connSub?.cancel();
     _connSub = null;
+    await _locationAlarm.clear();
 
     if (_parkingMode || _endedByApp || wasStopped) return;
     // Killed while the trip runs: keep unsent points for the next start of the service.

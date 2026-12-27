@@ -104,7 +104,7 @@ export const meApi = {
 export interface TripPoint { latitude: number; longitude: number; accuracy: number | null; speed: number | null; timestamp: string; is_reliable: boolean }
 export interface StopEvent { stop_id: number; stop_name: string; stop_order: number; arrived_at: string | null; departed_at: string | null }
 
-export interface DutyPhoto { id: number; takenAt: string; name: string; staffId: string; crewRole: string; dataUrl: string }
+export interface DutyPhoto { id: number; takenAt: string; name: string; staffId: string; crewRole: string; faceCheck?: "OK" | "NOT_CHECKED"; dataUrl: string }
 
 export const tripApi = {
   photos: (id: number) => api<{ photos: DutyPhoto[] }>(`/trips/${id}/photos`),

@@ -2,10 +2,9 @@
 // Small design-system primitives used across the dashboard.
 // Type scale: body 14px · secondary 12–13px · card titles 15px · page titles 22–24px · stats 28px.
 import {
-  useEffect, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes,
+  useEffect, useRef, type PointerEvent as ReactPointerEvent, type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes,
 } from "react";
 import { AlertTriangle, Inbox, Loader2, X } from "lucide-react";
-import { useCountUp } from "@/hooks/useCountUp";
 
 export function cn(...classes: (string | false | null | undefined)[]) {
   return classes.filter(Boolean).join(" ");
@@ -20,14 +19,14 @@ type Variant = "primary" | "secondary" | "danger" | "ghost";
 export function Button({ variant = "primary", loading, className, children, ...rest }:
   ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; loading?: boolean }) {
   const styles: Record<Variant, string> = {
-    primary: "bg-primary text-white shadow-[0_1px_2px_rgba(37,99,235,0.25)] hover:bg-primary-hover",
-    secondary: "border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)]",
-    danger: "bg-red-600 text-white hover:bg-red-700",
+    primary: "key bg-primary text-white hover:bg-primary-hover",
+    secondary: "key key-light border border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:border-[var(--border-strong)] hover:bg-[var(--surface-2)]",
+    danger: "key key-red bg-red-600 text-white hover:bg-red-700",
     ghost: "text-[var(--text)] hover:bg-[var(--surface-3)]",
   };
   return (
     <button
-      className={cn("inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-[13px] font-semibold leading-5 transition duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40", styles[variant], className)}
+      className={cn("inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3.5 py-2 text-[13px] font-semibold leading-5 transition duration-150 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40", styles[variant], className)}
       disabled={loading || rest.disabled}
       {...rest}
     >
@@ -126,7 +125,7 @@ export function Badge({ tone = "slate", children, dot, pulse }: { tone?: Tone; c
 /** Soft rounded icon tile (stat cards, alert rows). */
 export function IconTile({ icon: Icon, tone = "blue", size = "md" }: { icon: typeof Inbox; tone?: Tone; size?: "sm" | "md" }) {
   return (
-    <span className={cn("grid shrink-0 place-items-center rounded-xl", TILE[tone], size === "sm" ? "h-8 w-8" : "h-10 w-10")}>
+    <span className={cn("tile-3d grid shrink-0 place-items-center rounded-xl", TILE[tone], size === "sm" ? "h-8 w-8" : "h-10 w-10")}>
       <Icon className={size === "sm" ? "h-4 w-4" : "h-[18px] w-[18px]"} />
     </span>
   );
@@ -137,21 +136,45 @@ export function LiveDot({ tone = "green", pulse = true }: { tone?: Tone; pulse?:
   return <span className={cn("inline-block h-2 w-2 shrink-0 rounded-full", pulse && "pulse-dot")} style={{ background: TONE_SOLID[tone], color: TONE_SOLID[tone] }} />;
 }
 
+/** A card that leans towards the pointer (mouse only; still on touch and with reduced motion). */
+export function Tilt({ children, className }: { children: ReactNode; className?: string }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const move = (e: ReactPointerEvent) => {
+    const el = ref.current;
+    if (!el || e.pointerType !== "mouse") return;
+    const r = el.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+    el.style.transform = `perspective(700px) rotateX(${(-y * 9).toFixed(1)}deg) rotateY(${(x * 11).toFixed(1)}deg)`;
+  };
+  return <div ref={ref} className={cn("tilt", className)} onPointerMove={move} onPointerLeave={() => { if (ref.current) ref.current.style.transform = ""; }}>{children}</div>;
+}
+
+/** Number on split flaps, like the departure board in a bus stand. Only a changed digit flips. */
+export function Flap({ value }: { value: number | string }) {
+  return (
+    <span className="inline-flex" style={{ perspective: 240 }}>
+      <span className="sr-only">{value}</span>
+      {String(value).split("").map((c, i) => (
+        <span key={i} className="flap" aria-hidden><span key={c} style={stagger(i, 70)}>{c}</span></span>
+      ))}
+    </span>
+  );
+}
+
 /** KPI card: coloured icon tile, count-up number and a small coloured caption. */
 export function StatCard({ label, value, icon, tone, caption, captionTone, delay }:
   { label: string; value: number | null | undefined; icon: typeof Inbox; tone: Tone; caption?: ReactNode; captionTone?: Tone; delay?: number }) {
-  const shown = useCountUp(value);
   return (
-    <Card hover delay={delay} className="p-4">
+    <Tilt><Card hover delay={delay} className="h-full p-4">
       <div className="flex items-start justify-between gap-2">
         <span className="text-muted text-xs font-medium">{label}</span>
         <IconTile icon={icon} tone={tone} size="sm" />
       </div>
-      {value == null || shown == null ? <Skeleton className="mt-2 h-7 w-14" /> : (
-        <div className="num mt-1 text-[28px] font-bold leading-none tracking-tight">{shown}</div>
+      {value == null ? <Skeleton className="mt-2 h-7 w-14" /> : (
+        <div className="num mt-1.5 text-[26px] font-bold leading-none"><Flap value={value} /></div>
       )}
       <div className={cn("mt-2 truncate text-xs font-medium", CAPTION[captionTone ?? "slate"])}>{caption ?? " "}</div>
-    </Card>
+    </Card></Tilt>
   );
 }
 

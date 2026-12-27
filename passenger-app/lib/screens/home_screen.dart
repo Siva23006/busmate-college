@@ -9,10 +9,12 @@ import '../theme/theme_controller.dart';
 import '../utils/format.dart';
 import '../widgets/bus_widgets.dart';
 import '../widgets/common.dart';
+import '../widgets/depth.dart';
 import '../widgets/trip_actions.dart';
 import 'main_shell.dart';
 import 'nearby_screen.dart';
 import 'routes_screen.dart';
+import 'route_live_screen.dart';
 import 'search_results_screen.dart';
 import 'stop_picker_screen.dart';
 import 'track_screen.dart';
@@ -37,10 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _pickStop(bool from) async {
-    final name = await Navigator.push<String>(
-      context,
-      MaterialPageRoute<String>(builder: (_) => StopPickerScreen(title: from ? 'From' : 'To', initial: from ? _from : _to)),
-    );
+    final name = await pushOnce<String>(context, StopPickerScreen(title: from ? 'From' : 'To', initial: from ? _from : _to));
     if (name == null || !mounted) return;
     setState(() {
       if (from) {
@@ -62,62 +61,54 @@ class _HomeScreenState extends State<HomeScreen> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Choose where you start (From).')));
       return;
     }
-    context.read<PassengerProvider>().addRecent(from, to);
-    Navigator.push(context, MaterialPageRoute<void>(builder: (_) => SearchResultsScreen(from: from, to: to)));
-  }
-
-  Future<void> _findByNumber() async {
-    final n = _number.text.trim();
-    if (n.length < 2) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Type the bus number, e.g. TN 01 N 1057 or 1057.')));
+    if (to != null && to.trim().toLowerCase() == from.trim().toLowerCase()) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('From and To are the same stop. Change one of them.')));
       return;
     }
+    context.read<PassengerProvider>().addRecent(from, to);
+    pushOnce<void>(context, SearchResultsScreen(from: from, to: to));
+  }
+
+  /// "200" opens the live board of bus 200; a number plate (TN 01 N 1057) opens that bus.
+  Future<void> _findByNumber([String? value]) async {
+    if (_findingNumber) return;
+    final n = (value ?? _number.text).trim();
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String t) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(t)));
+    if (n.isEmpty) return say('Type the bus number, for example 200.');
+    if (!RegExp(r'^[A-Za-z0-9 \-]{1,20}$').hasMatch(n)) return say('A bus number has only letters and numbers, for example 200.');
     FocusScope.of(context).unfocus();
+    final plain = n.toUpperCase().replaceAll(RegExp('[^A-Z0-9]'), '');
+    if (plain.isEmpty) return say('Type the bus number, for example 200.');
+    if (!RegExp(r'^[A-Z]{2}\d').hasMatch(plain)) {
+      await pushOnce<void>(context, RouteLiveScreen(number: n));
+      return;
+    }
     setState(() => _findingNumber = true);
     final p = context.read<PassengerProvider>();
-    final messenger = ScaffoldMessenger.of(context);
     try {
       final buses = await p.busByNumber(n);
       if (!mounted) return;
       if (buses.isEmpty) {
-        messenger.showSnackBar(SnackBar(content: Text('No bus found for "$n".')));
-      } else if (buses.length == 1) {
-        _openBus(buses.first.id);
+        say('No bus found for "$n". Try the short number, for example 200.');
       } else {
-        final id = await showModalBottomSheet<int>(
-          context: context,
-          showDragHandle: true,
-          backgroundColor: Palette.of(context).card,
-          builder: (c) => SafeArea(
-            child: ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(8, 0, 8, 16), children: [
-              const SectionLabel('Choose your bus', padding: EdgeInsets.fromLTRB(12, 0, 12, 8)),
-              for (final b in buses)
-                ListTile(
-                  leading: RouteBadge(b.routeNumber),
-                  title: Text(b.busNumber),
-                  subtitle: Text('${b.busClass?.label ?? busTypeText(b.busType)} · ${b.routeName ?? ''} · ${b.running ? 'Running now' : 'Not running'}',
-                      maxLines: 2, overflow: TextOverflow.ellipsis),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: () => Navigator.pop(c, b.id),
-                ),
-            ]),
-          ),
-        );
-        if (id != null && mounted) _openBus(id);
+        _openBus(buses.first.id);
       }
     } on ApiException catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      say(e.message);
     } finally {
       if (mounted) setState(() => _findingNumber = false);
     }
   }
 
   Future<void> _openNearby() async {
-    final stop = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const NearbyScreen()));
+    final stop = await pushOnce<String>(context, const NearbyScreen());
     if (stop != null && mounted) setState(() => _from = stop);
   }
 
-  void _openBus(int busId) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => TrackScreen(busId: busId)));
+  void _openBus(int busId) => pushOnce<void>(context, TrackScreen(busId: busId));
 
   @override
   Widget build(BuildContext context) {
@@ -132,22 +123,77 @@ class _HomeScreenState extends State<HomeScreen> {
           onRefresh: p.loadHome,
           child: ListView(padding: const EdgeInsets.fromLTRB(16, 10, 16, 28), children: [
             FadeSlideIn(child: _Header(p: p)),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
+            BusScene(
+              label: w?.routeNumber ?? (p.recentNumbers.isEmpty ? 'BUSMATE' : p.recentNumbers.first),
+              height: 138,
+              child: const Text('Where is my bus?', style: TextStyle(color: Colors.white, fontSize: 21, fontWeight: FontWeight.w800)),
+            ),
+            const SizedBox(height: 14),
             if (p.homeError != null) ...[ErrorBanner(p.homeError!, onRetry: p.loadHome), const SizedBox(height: 12)],
             if (w != null) ...[
-              FadeSlideIn(index: 1, child: _ActiveTripCard(watch: w)),
+              FadeSlideIn(index: 1, child: Tilt(max: 0.05, child: _ActiveTripCard(watch: w))),
               const SizedBox(height: 16),
             ],
 
-            // ---------- Search ----------
+            // ---------- By bus number ----------
             FadeSlideIn(
               index: 2,
               child: BmCard(
                 radius: Ui.radiusLarge,
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Text('Where are you going?', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: pal.text)),
+                  Text('Search by bus number', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.text)),
+                  const SizedBox(height: 10),
+                  Row(children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _number,
+                        maxLength: 20,
+                        textCapitalization: TextCapitalization.characters,
+                        textInputAction: TextInputAction.search,
+                        onSubmitted: (_) => _findByNumber(),
+                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: pal.text),
+                        decoration: const InputDecoration(hintText: '200', counterText: '', prefixIcon: Icon(Icons.directions_bus_rounded, color: BrandColors.amber)),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: BrandColors.amber,
+                        foregroundColor: BrandColors.ink,
+                        minimumSize: const Size(84, 56),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      onPressed: _findingNumber ? null : _findByNumber,
+                      child: _findingNumber
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.4, color: BrandColors.ink))
+                          : const Text('Find'),
+                    ),
+                  ]),
                   const SizedBox(height: 12),
+                  Wrap(spacing: 8, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                    for (final n in {...p.recentNumbers, '200', '201'}.take(4))
+                      ActionChip(
+                        label: Text(n),
+                        labelStyle: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, color: pal.text),
+                        onPressed: () => _findByNumber(n),
+                      ),
+                  ]),
+                ]),
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // ---------- From -> To ----------
+            FadeSlideIn(
+              index: 3,
+              child: BmCard(
+                radius: Ui.radiusLarge,
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Text('Or search by place', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: pal.text)),
+                  const SizedBox(height: 10),
                   Stack(children: [
                     Column(children: [
                       _StopField(label: 'From', value: _from, icon: Icons.trip_origin_rounded, color: BrandColors.green, onTap: () => _pickStop(true)),
@@ -162,16 +208,12 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Material(
                           color: pal.card,
                           shape: CircleBorder(side: BorderSide(color: pal.line)),
-                          child: IconButton(
-                            tooltip: 'Swap',
-                            icon: const Icon(Icons.swap_vert_rounded, size: 22),
-                            onPressed: _swap,
-                          ),
+                          child: IconButton(tooltip: 'Swap', icon: const Icon(Icons.swap_vert_rounded, size: 22), onPressed: _swap),
                         ),
                       ),
                     ),
                   ]),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
                   FilledButton.icon(
                     onPressed: () => _search(_from, _to),
                     icon: const Icon(Icons.search_rounded, size: 20),
@@ -180,83 +222,26 @@ class _HomeScreenState extends State<HomeScreen> {
                 ]),
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 14),
 
-            // ---------- All routes & timings ----------
+            // ---------- My alarms ----------
+            for (final a in p.alarms) ...[AlarmTile(alarm: a), const SizedBox(height: 10)],
+
+            // ---------- Near me / timings ----------
             FadeSlideIn(
-              index: 3,
-              child: BmCard(
-                onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const RoutesScreen())),
-                padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-                child: Row(children: [
-                  const IconTile(icon: Icons.schedule_rounded, color: BrandColors.indigo),
+              index: 4,
+              child: IntrinsicHeight(
+                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(child: _BigTile(icon: Icons.near_me_rounded, color: BrandColors.green, title: 'Buses near me', text: 'Stops around you', onTap: _openNearby)),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('All routes & timings', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: pal.text)),
-                      const SizedBox(height: 2),
-                      Text('Every bus of the day, first to last, with live running status',
-                          style: TextStyle(fontSize: 12.5, color: pal.muted)),
-                    ]),
-                  ),
-                  Icon(Icons.chevron_right_rounded, color: pal.muted),
-                ]),
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // ---------- Near me ----------
-            FadeSlideIn(
-              index: 3,
-              child: BmCard(
-                onTap: _openNearby,
-                padding: const EdgeInsets.fromLTRB(14, 14, 12, 14),
-                child: Row(children: [
-                  const IconTile(icon: Icons.near_me_rounded, color: BrandColors.green),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('Buses near me', style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800, color: pal.text)),
-                      const SizedBox(height: 2),
-                      Text('Nearest bus stops and which buses are coming, with times',
-                          style: TextStyle(fontSize: 12.5, color: pal.muted)),
-                    ]),
-                  ),
-                  Icon(Icons.chevron_right_rounded, color: pal.muted),
-                ]),
-              ),
-            ),
-            const SizedBox(height: 16),
-
-            // ---------- Find by number ----------
-            FadeSlideIn(
-              index: 3,
-              child: BmCard(
-                padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-                child: Row(children: [
-                  const IconTile(icon: Icons.directions_bus_rounded, color: BrandColors.indigo),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: TextField(
-                      controller: _number,
-                      textCapitalization: TextCapitalization.characters,
-                      textInputAction: TextInputAction.search,
-                      onSubmitted: (_) => _findByNumber(),
-                      style: TextStyle(fontSize: 14.5, color: pal.text),
-                      decoration: const InputDecoration(
-                        hintText: 'Find bus by number',
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                      ),
+                    child: _BigTile(
+                      icon: Icons.schedule_rounded,
+                      color: BrandColors.indigo,
+                      title: 'All timings',
+                      text: 'First bus to last bus',
+                      onTap: () => pushOnce<void>(context, const RoutesScreen()),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton.filled(
-                    tooltip: 'Find',
-                    onPressed: _findingNumber ? null : _findByNumber,
-                    icon: _findingNumber
-                        ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.2))
-                        : const Icon(Icons.arrow_forward_rounded, size: 20),
                   ),
                 ]),
               ),
@@ -300,6 +285,34 @@ class _HomeScreenState extends State<HomeScreen> {
             const CreditFooter(),
           ]),
         ),
+      ),
+    );
+  }
+}
+
+/// Large square key that leans under the finger.
+class _BigTile extends StatelessWidget {
+  const _BigTile({required this.icon, required this.color, required this.title, required this.text, required this.onTap});
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String text;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final pal = Palette.of(context);
+    return Tilt(
+      child: BmCard(
+        onTap: onTap,
+        padding: const EdgeInsets.all(14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          IconTile(icon: icon, color: color, size: 46),
+          const SizedBox(height: 12),
+          Text(title, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: pal.text)),
+          const SizedBox(height: 2),
+          Text(text, style: TextStyle(fontSize: 13, color: pal.muted)),
+        ]),
       ),
     );
   }

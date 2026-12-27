@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/depth.dart';
+
 /// BusMate brand: route-ink navy + school-bus amber (same language as the driver app).
 class BrandColors {
   static const ink = Color(0xFF0C1322);
@@ -12,7 +14,7 @@ class BrandColors {
   static const indigo = Color(0xFF5B6CF0);
 
   /// Light page background and card border.
-  static const paper = Color(0xFFF5F7FB);
+  static const paper = Color(0xFFEEF1F7);
   static const line = Color(0xFFE6EAF2);
 
   /// Dark page background and card border.
@@ -88,8 +90,6 @@ class AppTheme {
         )
         .apply(bodyColor: text, displayColor: text);
 
-    final buttonShape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Ui.radiusSmall));
-
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
@@ -111,7 +111,7 @@ class AppTheme {
         elevation: 0,
         color: surface,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Ui.radius), side: BorderSide(color: outline)),
+        shape: KeyBorder(radius: Ui.radius, side: BorderSide(color: outline), depth: 4, edge: dark ? const Color(0xFF05080F) : const Color(0xFFDCE2EC), shine: 0),
         margin: EdgeInsets.zero,
       ),
       dividerTheme: DividerThemeData(color: outline, thickness: 1, space: 1),
@@ -139,19 +139,20 @@ class AppTheme {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          minimumSize: const Size.fromHeight(50),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700, letterSpacing: 0.2),
-          shape: buttonShape,
-        ),
+          minimumSize: const Size.fromHeight(54),
+          textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          foregroundBuilder: keyLabel,
+        ).copyWith(shape: keyShape(radius: Ui.radiusSmall)),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          minimumSize: const Size.fromHeight(46),
+          minimumSize: const Size.fromHeight(50),
           foregroundColor: text,
+          backgroundColor: surface,
           side: BorderSide(color: outline),
-          textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-          shape: buttonShape,
-        ),
+          textStyle: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+          foregroundBuilder: keyLabel,
+        ).copyWith(shape: keyShape(radius: Ui.radiusSmall, depth: 4, edge: dark ? const Color(0xFF05080F) : const Color(0xFFD5DCE8), shine: 0)),
       ),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(

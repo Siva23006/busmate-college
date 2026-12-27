@@ -91,6 +91,7 @@ class _LostFoundScreenState extends State<LostFoundScreen> {
   }
 
   Future<void> _submit() async {
+    if (_busy) return; // double tap
     if (_item.text.trim().isEmpty) {
       setState(() => _formError = 'Tell us what you lost (e.g. Blue umbrella).');
       return;

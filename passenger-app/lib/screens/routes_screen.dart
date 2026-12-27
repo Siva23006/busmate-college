@@ -10,6 +10,7 @@ import '../providers/passenger_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/bus_widgets.dart';
 import '../widgets/common.dart';
+import '../widgets/depth.dart';
 import 'route_timetable_screen.dart';
 
 /// Routes the passenger starred (kept on the phone).
@@ -105,8 +106,7 @@ class _RoutesScreenState extends State<RoutesScreen> {
             FadeSlideIn(
               index: i,
               child: BmCard(
-                onTap: () => Navigator.push(context,
-                    MaterialPageRoute<void>(builder: (_) => RouteTimetableScreen(routeId: list[i].id, title: list[i].name))),
+                onTap: () => pushOnce<void>(context, RouteTimetableScreen(routeId: list[i].id, title: list[i].name)),
                 padding: const EdgeInsets.fromLTRB(14, 12, 6, 12),
                 child: Row(children: [
                   RouteBadge(list[i].number, large: true),

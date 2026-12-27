@@ -40,7 +40,11 @@ Future<void> openLink(BuildContext context, String url) async {
 }
 
 /// "Share trip": public link that family can open without the app.
+bool _sharing = false;
+
 Future<void> shareMyTrip(BuildContext context) async {
+  if (_sharing) return; // double tap: one share sheet
+  _sharing = true;
   final p = context.read<PassengerProvider>();
   final messenger = ScaffoldMessenger.of(context);
   try {
@@ -50,6 +54,8 @@ Future<void> shareMyTrip(BuildContext context) async {
     _snack(messenger, e.message);
   } catch (_) {
     _snack(messenger, 'Could not open sharing on this phone.');
+  } finally {
+    _sharing = false;
   }
 }
 
@@ -180,8 +186,9 @@ class _StopAlertSheetState extends State<_StopAlertSheet> {
 
   Future<void> _save(BusLive? s) async {
     final dest = _destination;
-    if (dest == null) {
-      setState(() => _error = 'Choose your destination stop.');
+    if (_busy) return; // double tap
+    if (dest == null && (_onboard || _boarding == null)) {
+      setState(() => _error = _onboard ? 'Choose the stop where you get down.' : 'Choose where you get on or where you get down.');
       return;
     }
     setState(() {
@@ -191,7 +198,7 @@ class _StopAlertSheetState extends State<_StopAlertSheet> {
     final p = context.read<PassengerProvider>();
     final nav = Navigator.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final destName = s?.stopById(dest)?.name ?? 'your stop';
+    final destName = s?.stopById(dest ?? _boarding)?.name ?? 'your stop';
     try {
       await p.createWatch(
         busId: widget.busId,
@@ -203,7 +210,7 @@ class _StopAlertSheetState extends State<_StopAlertSheet> {
       );
       if (_onboard) await LocationService.ensurePermission();
       nav.pop();
-      _snack(messenger, 'Stop alert set. Your phone will ring before $destName.');
+      _snack(messenger, dest == null ? 'Alert set. Your phone will ring before the bus reaches $destName.' : 'Alert set. Your phone will ring before $destName.');
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     } finally {
@@ -313,7 +320,7 @@ class _StopAlertSheetState extends State<_StopAlertSheet> {
               stopTile(
                 icon: Icons.trip_origin_rounded,
                 color: BrandColors.green,
-                label: 'Boarding stop (optional)',
+                label: 'I get on at',
                 value: boardingStop?.name ?? 'Not set',
                 onTap: () async {
                   final id = await _pick('Where do you get on?', boardingChoices, allowNone: true);
@@ -332,12 +339,12 @@ class _StopAlertSheetState extends State<_StopAlertSheet> {
             stopTile(
               icon: Icons.place_rounded,
               color: BrandColors.red,
-              label: 'Destination stop',
-              value: destStop?.name ?? 'Choose your stop',
+              label: 'I get down at',
+              value: destStop?.name ?? 'Not set',
               onTap: () async {
-                final id = await _pick('Where do you get down?', destChoices);
+                final id = await _pick('Where do you get down?', destChoices, allowNone: !_onboard);
                 if (id == null || !mounted) return;
-                setState(() => _destination = id);
+                setState(() => _destination = id == -1 ? null : id);
               },
             ),
             if (!_onboard && boardingStop != null) ...[
@@ -347,10 +354,12 @@ class _StopAlertSheetState extends State<_StopAlertSheet> {
               const SizedBox(height: 8),
               chips<int>(_minuteChoices, _minutes, (m) => '$m min', (m) => _minutes = m),
             ],
+            if (destStop != null) ...[
             const SizedBox(height: 16),
             Text('Wake me before my destination', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: pal.text)),
             const SizedBox(height: 8),
             chips<double>(_kmChoices, _km, (k) => '${k.round()} km', (k) => _km = k),
+            ],
             const SizedBox(height: 6),
             Text('The phone rings like an alarm, even when locked.', style: TextStyle(fontSize: 11.5, color: pal.muted)),
           ],

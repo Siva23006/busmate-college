@@ -9,6 +9,7 @@ import '../utils/format.dart';
 import '../widgets/app_bar.dart';
 import '../widgets/bus_widgets.dart';
 import '../widgets/common.dart';
+import '../widgets/depth.dart';
 import 'route_timetable_screen.dart';
 import 'track_screen.dart';
 
@@ -134,7 +135,7 @@ class _RouteResultCard extends StatelessWidget {
         ],
         const SizedBox(height: 12),
         if (r.liveBuses.isNotEmpty) ...[
-          Text('LIVE BUSES', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.1, color: pal.muted)),
+          Text('RUNNING NOW', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.1, color: pal.muted)),
           const SizedBox(height: 6),
           for (final b in r.liveBuses) ...[
             _LiveBusTile(b: b, r: r),
@@ -151,7 +152,7 @@ class _RouteResultCard extends StatelessWidget {
           ),
         if (r.nextDepartures.isNotEmpty) ...[
           const SizedBox(height: 4),
-          Text('NEXT DEPARTURES · AT ${r.fromName.toUpperCase()}',
+          Text('STARTING NEXT · AT ${r.fromName.toUpperCase()}',
               maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.1, color: pal.muted)),
           const SizedBox(height: 8),
           Wrap(spacing: 8, runSpacing: 8, children: [
@@ -176,9 +177,8 @@ class _RouteResultCard extends StatelessWidget {
         Align(
           alignment: Alignment.centerRight,
           child: TextButton.icon(
-            onPressed: () => Navigator.push(context, MaterialPageRoute<void>(
-              builder: (_) => RouteTimetableScreen(routeId: r.routeId, title: r.routeName, direction: r.direction ?? 'UP', stopName: r.fromName),
-            )),
+            onPressed: () => pushOnce<void>(
+                context, RouteTimetableScreen(routeId: r.routeId, title: r.routeName, direction: r.direction ?? 'UP', stopName: r.fromName)),
             icon: const Icon(Icons.schedule_rounded, size: 18),
             label: const Text('All timings today'),
           ),
@@ -205,10 +205,7 @@ class _LiveBusTile extends StatelessWidget {
       borderRadius: BorderRadius.circular(Ui.radiusSmall),
       child: InkWell(
         borderRadius: BorderRadius.circular(Ui.radiusSmall),
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute<void>(builder: (_) => TrackScreen(busId: b.id, fromStopId: r.fromId, toStopId: r.toId)),
-        ),
+        onTap: () => pushOnce<void>(context, TrackScreen(busId: b.id, fromStopId: r.fromId, toStopId: r.toId)),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -224,17 +221,24 @@ class _LiveBusTile extends StatelessWidget {
                     ),
                     if (b.isSimulation) ...[const SizedBox(width: 6), const DemoTag()],
                   ]),
-                  if (b.busClass != null) Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: BusClassChip(busClass: b.busClass)),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Wrap(spacing: 6, runSpacing: 4, children: [
+                      if (b.busClass != null) BusClassChip(busClass: b.busClass),
+                      if (b.crowd != null) CrowdChip(crowd: b.crowd),
+                      if (estimated) const EstimatedBadge(),
+                    ]),
+                  ),
+                  if (b.place != null)
+                    Text(b.place!.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: pal.text)),
+                  if (b.fastest)
+                    const Text('Fastest bus', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w800, color: BrandColors.green)),
                   Text(
                     secs == null ? 'Arrival time not known yet' : arrivesText(secs),
                     style: TextStyle(fontSize: 15, fontWeight: FontWeight.w900, color: pal.accentText),
                   ),
                 ]),
               ),
-              Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                if (estimated) const EstimatedBadge(),
-                if (b.crowd != null) ...[const SizedBox(height: 4), CrowdChip(crowd: b.crowd)],
-              ]),
               Icon(Icons.chevron_right_rounded, color: pal.muted),
             ]),
             const SizedBox(height: 4),

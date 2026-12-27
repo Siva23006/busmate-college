@@ -261,6 +261,9 @@ async function wipe(client) {
         `INSERT INTO drivers (user_id, employee_id, license_number, phone, crew_role, depot)
          SELECT v.u::bigint, v.s, v.l, v.p, v.r, v.d FROM (VALUES ${dr.sql}) AS v(u, s, l, p, r, d)`, dr.params);
       crewList.push(...crew);
+      // Each bus gets its regular crew: bus ...2001 -> D2001 and C2001.
+      await client.query(`UPDATE buses b SET driver_id = d.id FROM drivers d WHERE d.employee_id = 'D' || substring(b.bus_number from '[0-9]+$')`);
+      await client.query(`UPDATE buses b SET conductor_id = d.id FROM drivers d WHERE d.employee_id = 'C' || substring(b.bus_number from '[0-9]+$')`);
 
       for (const [name, email, role, ph, demo] of [
         ['Test Passenger', 'demo.passenger@busmate.local', 'PASSENGER', '9000000009', true],

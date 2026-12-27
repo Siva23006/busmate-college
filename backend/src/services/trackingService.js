@@ -21,6 +21,7 @@ const notificationService = require('./notificationService');
 const opsService = require('./opsService');
 const crowdService = require('./crowdService');
 const passengerService = require('./passengerService');
+const stopAlarmService = require('./stopAlarmService');
 
 const SOURCE_RANK = { CREW: 3, POS: 2, PASSENGER: 1 };
 const SOURCE_FRESH_MS = 45_000;
@@ -197,6 +198,30 @@ async function processLocation(user, payload, { source = 'CREW' } = {}) {
           message: `${trip.bus_number} is about ${km} km (${Math.max(1, Math.round(dest.etaSeconds / 60))} min) from ${dest.stopName}. Get ready to get down.`,
           type: 'STOP_ALERT',
           data: { busId: trip.bus_id, stopId: dest.stopId },
+        });
+      }
+    }
+
+    // Route alarms ("any 200 bus near Gummidipoondi"): ring once per bus, N minutes before the stop
+    // (or within 2 km, for a bus that is close but crawling in traffic).
+    const alarms = (await tripState.alarms(state)).filter((a) => !trip.is_simulation || a.is_demo);
+    const near = alarms.map((a) => ({ a, s: eta.stops.find((x) => String(x.stopId) === String(a.stop_id)) }))
+      .filter(({ a, s }) => s && !s.passed && (s.etaSeconds <= a.alert_minutes * 60 || s.remainingMeters <= 2000));
+    if (near.length) {
+      const claimed = await stopAlarmService.claim(near.map(({ a }) => a.alarm_id), trip.id);
+      state.alarms = state.alarms.filter((a) => !near.some((n) => n.a === a));
+      for (const { a, s } of near) {
+        if (!claimed.has(String(a.alarm_id))) continue;
+        // Already waiting for this very bus at this stop: that alert covers it.
+        if (recipients.some((r) => String(r.user_id) === String(a.user_id) && String(r.assigned_stop_id) === String(a.stop_id))) continue;
+        const mins = Math.max(1, Math.round(s.etaSeconds / 60));
+        const label = trip.route_number ? `Bus ${trip.route_number}` : trip.bus_number;
+        const toward = geometry.stops[geometry.stops.length - 1].stop_name;
+        notifyQuietly([a], {
+          title: `🚌 ${label} is near ${s.stopName}`,
+          message: `${label} to ${toward} (${trip.bus_number}) reaches ${s.stopName} in about ${mins} min (${(s.remainingMeters / 1000).toFixed(1)} km away).`,
+          type: 'APPROACHING',
+          data: { busId: trip.bus_id, stopId: s.stopId },
         });
       }
     }

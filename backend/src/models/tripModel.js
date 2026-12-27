@@ -1,7 +1,7 @@
 const db = require('../config/db');
 
 const SELECT = `
-  SELECT t.*, b.bus_number, r.route_name, r.start_location AS route_start, r.destination AS route_destination,
+  SELECT t.*, b.bus_number, r.route_name, r.route_number, r.start_location AS route_start, r.destination AS route_destination,
          u.name AS driver_name,
          EXTRACT(EPOCH FROM (COALESCE(t.end_time, now()) - t.start_time))::int AS duration_seconds,
          (SELECT count(*)::int FROM trip_stop_events e WHERE e.trip_id = t.id AND e.arrived_at IS NOT NULL) AS stops_reached,
@@ -45,8 +45,9 @@ async function listActive() {
 async function createActive({ busId, driverId, routeId, isSimulation, direction = 'UP' }, client = db) {
   const { rows } = await client.query(
     `INSERT INTO trips (bus_id, driver_id, route_id, trip_date, start_time, status, is_simulation, direction)
-     VALUES ($1, $2, $3, CURRENT_DATE, now(), 'ACTIVE', $4, $5) RETURNING id`,
-    [busId, driverId, routeId, !!isSimulation, direction],
+     VALUES ($1, $2, $3, (now() AT TIME ZONE $6)::date, now(), 'ACTIVE', $4, $5) RETURNING id`,
+    // The day in India: the database runs on UTC, where a 4:15 AM bus still belongs to yesterday.
+    [busId, driverId, routeId, !!isSimulation, direction, process.env.APP_TIME_ZONE || 'Asia/Kolkata'],
   );
   return rows[0].id;
 }

@@ -6,7 +6,7 @@ const SELECT = `
          t.id AS active_trip_id
     FROM drivers d
     JOIN users u ON u.id = d.user_id
-    LEFT JOIN LATERAL (SELECT id, bus_number FROM buses WHERE driver_id = d.id ORDER BY bus_number LIMIT 1) b ON TRUE
+    LEFT JOIN LATERAL (SELECT id, bus_number FROM buses WHERE driver_id = d.id OR conductor_id = d.id ORDER BY bus_number LIMIT 1) b ON TRUE
     LEFT JOIN LATERAL (
       SELECT tr.id FROM trip_crew tc JOIN trips tr ON tr.id = tc.trip_id
        WHERE tc.crew_id = d.id AND tc.left_at IS NULL AND tr.status = 'ACTIVE' LIMIT 1) t ON TRUE`;

@@ -75,11 +75,15 @@ async function createWatch(userId, { busId, boardingStopId, destinationStopId, m
   await stopOnRoute(boardingStopId, routeId);
   await stopOnRoute(destinationStopId, routeId);
   if (!boardingStopId && !destinationStopId) throw AppError.badRequest('Choose your stop.');
-  await db.query('UPDATE passenger_watches SET active = FALSE, ended_at = now() WHERE user_id = $1 AND active', [userId]);
-  const { rows } = await db.query(
+  // Locked per passenger, so a double tap cannot leave two active alerts.
+  const { rows } = await db.withTransaction(async (client) => {
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('watch'), $1::int)", [Number(userId) % 2147483647]);
+    await client.query('UPDATE passenger_watches SET active = FALSE, ended_at = now() WHERE user_id = $1 AND active', [userId]);
+    return client.query(
     `INSERT INTO passenger_watches (user_id, bus_id, route_id, trip_id, boarding_stop_id, destination_stop_id, mode, alert_minutes, alert_km)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
     [userId, busId, routeId, bus[0].trip_id, boardingStopId ?? null, destinationStopId ?? null, mode, alertMinutes, alertKm]);
+  });
   await refreshTripWatchers(busId);
   return getWatch(userId, rows[0].id);
 }

@@ -36,3 +36,6 @@ save-log.txt
 release-log.txt
 govt-update*.tgz
 check-log.txt
+
+power-log.txt
+check-power.cmd

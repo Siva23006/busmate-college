@@ -44,7 +44,7 @@ async function dashboardStats(_req, res) {
       (SELECT count(*) FROM buses)::int                                         AS total_buses,
       (SELECT count(*) FROM buses WHERE status = 'ACTIVE')::int                 AS active_buses,
       (SELECT count(*) FROM buses WHERE status = 'OFFLINE')::int                AS offline_buses,
-      (SELECT count(*) FROM trips WHERE trip_date = CURRENT_DATE)::int          AS todays_trips,
+      (SELECT count(*) FROM trips WHERE trip_date = (now() AT TIME ZONE 'Asia/Kolkata')::date)::int          AS todays_trips,
       (SELECT count(*) FROM trips WHERE status = 'ACTIVE')::int                 AS active_trips,
       (SELECT count(*) FROM students)::int                                      AS total_students,
       (SELECT count(*) FROM drivers WHERE status = 'ACTIVE')::int               AS active_drivers,

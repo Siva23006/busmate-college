@@ -64,7 +64,17 @@ async function students(state) {
   return state.students;
 }
 
+/** Route-level stop alarms for this trip, reloaded every 30 s (or at once when one is added). */
+async function alarms(state) {
+  if (!state.alarmsLoadedAt || Date.now() - state.alarmsLoadedAt > 30 * 1000) {
+    state.alarmsLoadedAt = Date.now();
+    // eslint-disable-next-line global-require
+    state.alarms = await require('./stopAlarmService').forTrip(state.trip);
+  }
+  return state.alarms;
+}
+
 function drop(tripId) { states.delete(String(tripId)); }
 function all() { return [...states.values()]; }
 
-module.exports = { load, students, watchers: students, refreshCrew, drop, all };
+module.exports = { load, students, watchers: students, alarms, refreshCrew, drop, all };

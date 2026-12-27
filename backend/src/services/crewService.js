@@ -78,7 +78,18 @@ async function matchSchedule(routeId, direction, busId) {
  * Start duty on a bus. Joins the running trip if the bus already has one; otherwise starts a trip.
  * direction: UP (start terminus -> end terminus, stops in stored order) or DOWN (reverse).
  */
-async function startDuty(user, { busId, busNumber, routeId, direction = 'UP', simulation = false, serviceClass, isAc }) {
+async function startDuty(user, options) {
+  try {
+    return await startDutyOnce(user, options);
+  } catch (err) {
+    // Double tap, or driver and conductor starting in the same second: the other request created the
+    // trip first. Run again: it now resumes or joins that trip.
+    if (err.code !== '23505') throw err;
+    return startDutyOnce(user, options);
+  }
+}
+
+async function startDutyOnce(user, { busId, busNumber, routeId, direction = 'UP', simulation = false, serviceClass, isAc }) {
   if (simulation && !env.allowSimulation) throw AppError.forbidden('Simulation mode is disabled on this server.');
   const crew = await crewForUser(user);
   const bus = await findBus({ busId, busNumber });
@@ -115,11 +126,13 @@ async function startDuty(user, { busId, busNumber, routeId, direction = 'UP', si
   const tripId = await db.withTransaction(async (client) => {
     const id = await tripModel.createActive({ busId: bus.id, driverId: crew.id, routeId: route, isSimulation: !!simulation, direction }, client);
     await client.query(
-      'UPDATE trips SET schedule_id = $2, scheduled_departure = $3, service_class = $4, is_ac = $5 WHERE id = $1',
+      `UPDATE trips SET schedule_id = $2, scheduled_departure = $3, service_class = $4, is_ac = $5,
+              trip_date = COALESCE($6::date, trip_date) WHERE id = $1`,
       [id, schedule ? schedule.scheduleId : null, schedule ? schedule.scheduledDeparture : null,
         // What the driver picked; else what the timetable says runs; else the bus's own type.
         serviceClass || (schedule && schedule.serviceClass) || bus.service_class || 'ORDINARY',
-        isAc ?? (schedule && schedule.isAc) ?? bus.is_ac ?? false]);
+        isAc ?? (schedule && schedule.isAc) ?? bus.is_ac ?? false,
+        schedule ? opsService.dayIn(schedule.scheduledDeparture) : null]); // an 11:50 PM bus that leaves at 12:05 stays on its own day
     await client.query('INSERT INTO trip_crew (trip_id, crew_id, crew_role) VALUES ($1, $2, $3)', [id, crew.id, crew.crew_role || 'DRIVER']);
     await client.query(`UPDATE buses SET status = 'ACTIVE' WHERE id = $1`, [bus.id]);
     return id;

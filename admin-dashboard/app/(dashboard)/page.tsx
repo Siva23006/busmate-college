@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   AlertTriangle, ArrowRight, Bell, CalendarClock, CheckCircle2, ChevronRight, Info, PackageSearch, Radio, Smartphone, Users, UsersRound, WifiOff,
 } from "lucide-react";
@@ -63,8 +63,10 @@ export default function DashboardPage() {
       />
       {stats.error && <div className="mb-4"><ErrorBox message={stats.error} onRetry={stats.reload} /></div>}
 
+      <RoadScene buses={buses.filter((b) => b.active_trip_id).map((b) => b.route_number || b.bus_number)} loading={loading} />
+
       {/* KPI row */}
-      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7">
+      <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-7 [&>*:first-child]:col-span-2 2xl:[&>*:first-child]:col-span-1">
         <StatCard delay={0} label="Running buses" value={ready ? running : undefined} icon={Radio} tone="green"
           caption={s ? `of ${s.total_buses} buses` : undefined} />
         <StatCard delay={1} label="On board now" value={s?.onboard_now} icon={Users} tone="blue"
@@ -117,6 +119,27 @@ export default function DashboardPage() {
         </Card>
       } />
     </>
+  );
+}
+
+/** The fleet as a 3D road: one bus for each running bus (up to 4), with its route number on the side. */
+function RoadScene({ buses, loading }: { buses: string[]; loading: boolean }) {
+  const shown = buses.slice(0, 4);
+  return (
+    <div className="road-scene anim-fade-up relative mb-4 h-[164px] rounded-2xl bg-[linear-gradient(#0c1322,#2a3a5f_60%)] shadow-card">
+      <div className="absolute left-5 top-3.5 z-10 text-white">
+        <div className="text-[17px] font-bold leading-tight">{loading ? "Checking the road…" : buses.length ? `${buses.length} ${buses.length === 1 ? "bus" : "buses"} on the road` : "No bus is running now"}</div>
+        <div className="text-[13px] text-slate-300">{buses.length ? `Bus ${[...new Set(buses)].slice(0, 6).join(", ")}` : loading ? "" : "Buses appear here when a crew starts duty"}</div>
+      </div>
+      <div className="road-plane" aria-hidden>
+        {shown.map((n, i) => (
+          <div key={i} className="bus3d" style={{ "--lane": i % 2 ? "54px" : "2px", "--t": `${15 + i * 4}s`, "--w": `${-i * 5 - 3}s`, "--i": i } as CSSProperties}>
+            <i className="wheel" style={{ left: 14 }} /><i className="wheel" style={{ left: 76 }} />
+            <i className="side">{n}</i><i className="front" /><i className="top" />
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }
 

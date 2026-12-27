@@ -33,6 +33,7 @@ class _ForgotDialogState extends State<_ForgotDialog> {
   }
 
   Future<void> _send() async {
+    if (_busy) return; // double tap
     final id = _id.text.trim();
     if (id.isEmpty) {
       setState(() => _error = 'Enter your ID or email.');
@@ -124,6 +125,7 @@ class _ChangeDialogState extends State<_ChangeDialog> {
   }
 
   Future<void> _save() async {
+    if (_busy) return; // double tap
     if (_next.text.length < 8) {
       setState(() => _error = 'New password must be at least 8 characters.');
       return;

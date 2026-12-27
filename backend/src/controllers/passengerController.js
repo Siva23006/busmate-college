@@ -7,6 +7,7 @@ const routeModel = require('../models/routeModel');
 const trackingService = require('../services/trackingService');
 const crowdService = require('../services/crowdService');
 const passengerService = require('../services/passengerService');
+const stopAlarmService = require('../services/stopAlarmService');
 const ops = require('../services/opsService');
 const notificationService = require('../services/notificationService');
 const realtime = require('../services/realtime');
@@ -33,7 +34,25 @@ function classLabel(sc, ac) {
 const busClass = (sc, ac) => ({ serviceClass: sc || 'ORDINARY', isAc: !!ac, label: classLabel(sc, ac) });
 
 /** Live summary of one bus for passengers (position, ETA counted down in low network, crowd, last message). */
-async function liveBus(bus) {
+function liveBus(bus) {
+  // Hundreds of phones ask about the same bus: one answer per bus and GPS point, for up to 1 s.
+  const at = bus.location_received_at ? new Date(bus.location_received_at).getTime() : 0;
+  return cache.memo(`live:${bus.id}:${bus.active_trip_id || 0}:${at}`, 1000, () => buildLiveBus(bus));
+}
+
+/** Where the bus is, in words a passenger knows: "Near Tada", "Tada → Gummidipoondi". */
+function placeOf(eta) {
+  if (!eta || !eta.stops.length) return null;
+  const nextIdx = eta.stops.findIndex((s) => !s.passed);
+  if (nextIdx < 0) return { last: eta.stops[eta.stops.length - 1].stopName, next: null, text: `Reached ${eta.stops[eta.stops.length - 1].stopName}` };
+  const next = eta.stops[nextIdx];
+  const last = nextIdx > 0 ? eta.stops[nextIdx - 1] : null;
+  const text = next.remainingMeters != null && next.remainingMeters < 1500 ? `Near ${next.stopName}`
+    : last ? `Crossed ${last.stopName}, next ${next.stopName}` : `Going to ${next.stopName}`;
+  return { last: last ? last.stopName : null, next: next.stopName, nextMeters: next.remainingMeters ?? null, text };
+}
+
+async function buildLiveBus(bus) {
   const active = !!bus.active_trip_id;
   const eta = active ? trackingService.getPassengerEta(bus.id, bus.location_received_at) : null;
   const crowd = active ? await cache.memo(`crowd:${bus.active_trip_id}`, 3000, () => crowdService.current(bus.active_trip_id)) : null;
@@ -59,6 +78,8 @@ async function liveBus(bus) {
       at: bus.location_received_at, source: bus.location_source,
     } : null,
     eta,
+    place: placeOf(eta),
+    seats: bus.seats, capacity: bus.capacity,
     crowd: crowd && { onboard: crowd.onboard, seats: crowd.seats, capacity: crowd.capacity, level: crowd.level, levelText: crowd.levelText, percent: crowd.percent ?? null, updatedAt: crowd.updatedAt || null },
     message: msg[0] ? { kind: msg[0].kind, minutes: msg[0].minutes, text: msg[0].message, at: msg[0].created_at } : null,
     isSimulation: !!bus.active_trip_is_simulation,
@@ -112,7 +133,9 @@ async function search(req, res) {
       const info = await liveBus(bus);
       const atFrom = info.eta && info.eta.stops.find((s) => String(s.stopId) === String(a.id));
       if (atFrom && atFrom.passed) continue; // already gone past this stop
-      live.push({ ...info, etaToFrom: atFrom ? { seconds: atFrom.etaSeconds, meters: atFrom.remainingMeters, expectedAt: atFrom.expectedAt } : null });
+      const atTo = b && info.eta && info.eta.stops.find((s) => String(s.stopId) === String(b.id));
+      live.push({ ...info, etaToFrom: atFrom ? { seconds: atFrom.etaSeconds, meters: atFrom.remainingMeters, expectedAt: atFrom.expectedAt } : null,
+        etaToDestination: atTo ? { seconds: atTo.etaSeconds, meters: atTo.remainingMeters, expectedAt: atTo.expectedAt } : null });
     }
     live.sort((x, y) => (x.etaToFrom ? x.etaToFrom.seconds : 1e9) - (y.etaToFrom ? y.etaToFrom.seconds : 1e9));
     const now = Date.now();
@@ -136,6 +159,12 @@ async function search(req, res) {
       liveBuses: live,
       nextDepartures: next,
     });
+  }
+  // The bus that gets the passenger there first, over all routes ("Fastest").
+  const all = results.flatMap((r) => r.liveBuses).filter((x) => (x.etaToDestination || x.etaToFrom));
+  if (all.length > 1) {
+    const secs = (x) => (x.etaToDestination || x.etaToFrom).seconds;
+    all.reduce((m, x) => (secs(x) < secs(m) ? x : m)).fastest = true;
   }
   results.sort((x, y) => (y.liveBuses.length - x.liveBuses.length) || ((x.minutesBetween ?? 999) - (y.minutesBetween ?? 999)));
   res.json({ results });
@@ -228,6 +257,90 @@ async function nearby(req, res) {
   res.json({ stops: out });
 }
 
+/**
+ * GET /passenger/route-live?number=200&stop=Gummidipoondi : everything about one bus number, both ways.
+ *   running  : buses that have started, with where they are now ("Near Tada") and, if a stop is given,
+ *              the time they reach it (soonest first; buses that already passed it are listed last)
+ *   upcoming : departures in the next 8 hours that have not started yet
+ */
+async function routeLive(req, res) {
+  const { number, stop } = req.valid.query;
+  const clean = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const q = clean(number);
+  const [allRoutes, allStops, schedules, allBuses] = await Promise.all([net.routes(), net.stops(), net.schedules(), net.buses()]);
+  const active = allRoutes.filter((r) => r.active);
+  const routes = active.filter((r) => clean(r.route_number) === q);
+  if (!routes.length) {
+    // Nothing with that number: offer the numbers that start with it.
+    const near = q ? active.filter((r) => clean(r.route_number).startsWith(q)) : [];
+    res.json({ routes: [], suggestions: near.slice(0, 8).map((r) => ({ number: r.route_number, name: r.route_name })) });
+    return;
+  }
+  const day = ops.dayIn();
+  const now = Date.now();
+  const ids = routes.map((r) => r.id);
+  const { rows: started } = await cache.memo(`started:${day}:${ids.join(',')}`, 3000, () => db.query(
+    'SELECT schedule_id FROM trips WHERE route_id = ANY($1::bigint[]) AND trip_date = $2 AND schedule_id IS NOT NULL', [ids, day]));
+  const startedIds = new Set(started.map((t) => String(t.schedule_id)));
+  const plate = new Map(allBuses.map((x) => [String(x.id), x]));
+
+  const out = await Promise.all(routes.map(async (r) => {
+    const rs = allStops.filter((s) => String(s.route_id) === String(r.id)).sort((x, y) => x.stop_order - y.stop_order);
+    const total = Math.max(0, ...rs.map((s) => Number(s.minutes_from_start) || 0));
+    const mine = stop ? rs.find((s) => norm(s.stop_name) === norm(stop)) : null;
+    const end = (dir) => (dir === 'DOWN' ? rs[0] : rs[rs.length - 1]);
+    const begin = (dir) => (dir === 'DOWN' ? rs[rs.length - 1] : rs[0]);
+    const running = await Promise.all(allBuses
+      .filter((x) => x.active_trip_id && String(x.active_trip_route_id) === String(r.id))
+      .map(async (x) => {
+        const info = await liveBus(x);
+        const at = mine && info.eta && info.eta.stops.find((s) => String(s.stopId) === String(mine.id));
+        return {
+          ...info,
+          towards: end(info.direction) ? end(info.direction).stop_name : null,
+          startedAt: x.active_trip_start,
+          etaToStop: at && !at.passed ? { seconds: at.etaSeconds, meters: at.remainingMeters, expectedAt: at.expectedAt } : null,
+          passedStop: !!(at && at.passed),
+        };
+      }));
+    running.sort((x, y) => (x.passedStop - y.passedStop) || ((x.etaToStop ? x.etaToStop.seconds : 1e9) - (y.etaToStop ? y.etaToStop.seconds : 1e9)));
+    const coming = running.filter((x) => x.etaToStop);
+    if (coming.length > 1) coming[0].fastest = true;
+    // Today's and tomorrow's departures, so the first morning buses show late in the evening too.
+    const upcoming = [0, 1].flatMap((dayOffset) => schedules
+      .filter((s) => String(s.route_id) === String(r.id) && !(dayOffset === 0 && startedIds.has(String(s.id))))
+      .filter((s) => !mine || String(end(s.direction).id) !== String(mine.id)) // it ends at this stop
+      .map((s) => {
+        const departure = new Date(ops.zonedDateTime(day, s.departure_time).getTime() + dayOffset * 86400000);
+        const m = !mine || mine.minutes_from_start == null ? 0
+          : s.direction === 'DOWN' ? total - Number(mine.minutes_from_start) : Number(mine.minutes_from_start);
+        const b = s.bus_id ? plate.get(String(s.bus_id)) : null;
+        return {
+          scheduleId: Number(s.id), direction: s.direction, departure, atStop: mine ? new Date(departure.getTime() + m * 60000) : null,
+          from: begin(s.direction).stop_name, towards: end(s.direction).stop_name, busNumber: b ? b.bus_number : null,
+          busClass: busClass(s.service_class || (b && b.service_class), s.is_ac ?? (b && b.is_ac)),
+          late: departure.getTime() < now, // should have left already
+        };
+      }))
+      .filter((s) => s.departure.getTime() > now - 20 * 60000 && s.departure.getTime() < now + 8 * 3600000)
+      .sort((x, y) => (x.atStop || x.departure) - (y.atStop || y.departure))
+      .slice(0, 16);
+    return {
+      id: Number(r.id), number: r.route_number, name: r.route_name, start: rs[0] ? rs[0].stop_name : r.start_location,
+      destination: rs.length ? rs[rs.length - 1].stop_name : r.destination, minutes: total,
+      stops: rs.map((s) => ({ id: Number(s.id), name: s.stop_name, latitude: Number(s.latitude), longitude: Number(s.longitude) })),
+      stop: mine ? { id: Number(mine.id), name: mine.stop_name } : null,
+      running, upcoming,
+    };
+  }));
+  res.json({ routes: out, suggestions: [] });
+}
+
+// ---------------- Stop alarms ----------------
+async function listAlarms(req, res) { res.json({ alarms: await stopAlarmService.list(req.user.id) }); }
+async function createAlarm(req, res) { res.status(201).json({ alarm: await stopAlarmService.create(req.user.id, req.valid.body) }); }
+async function removeAlarm(req, res) { await stopAlarmService.remove(req.user.id, req.valid.params.id); res.status(204).end(); }
+
 /** GET /passenger/bus/:id : one bus, live, with its route (stops in stored UP order). */
 async function bus(req, res) {
   const b = await busModel.findById(req.valid.params.id);
@@ -239,9 +352,13 @@ async function bus(req, res) {
 /** GET /passenger/bus-by-number?number= : find a bus by the number painted on it. */
 async function busByNumber(req, res) {
   const norm2 = String(req.valid.query.number).toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const all = await busModel.list();
-  const found = all.filter((x) => String(x.bus_number).toUpperCase().replace(/[^A-Z0-9]/g, '').includes(norm2)
-    || String(x.registration_number || '').toUpperCase().replace(/[^A-Z0-9]/g, '').includes(norm2)).slice(0, 10);
+  if (!norm2) { res.json({ buses: [] }); return; }
+  const clean = (x) => String(x || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const all = await net.buses();
+  // "200" means route 200 first (running buses on top), then number plates containing 200.
+  const byRoute = all.filter((x) => clean(x.route_number) === norm2).sort((x, y) => !!y.active_trip_id - !!x.active_trip_id);
+  const byPlate = all.filter((x) => !byRoute.includes(x) && (clean(x.bus_number).includes(norm2) || clean(x.registration_number).includes(norm2)));
+  const found = [...byRoute, ...byPlate].slice(0, 20);
   res.json({ buses: await Promise.all(found.map(liveBus)) });
 }
 
@@ -249,10 +366,11 @@ async function busByNumber(req, res) {
 
 async function home(req, res) {
   const watches = await passengerService.activeWatches(req.user.id);
+  const alarms = await stopAlarmService.list(req.user.id);
   const withBus = await Promise.all(watches.map(async (w) => ({ ...w, bus: await liveBus(await busModel.findById(w.bus_id)) })));
   const { rows } = await db.query('SELECT count(*)::int AS n FROM notifications WHERE user_id = $1 AND NOT read', [req.user.id]);
   const { rows: u } = await db.query('SELECT id, name, email, phone, alarm_style, notifications_enabled FROM users WHERE id = $1', [req.user.id]);
-  res.json({ passenger: u[0], watches: withBus, unread: rows[0].n });
+  res.json({ passenger: u[0], watches: withBus, alarms, unread: rows[0].n });
 }
 
 async function createWatch(req, res) {
@@ -302,6 +420,11 @@ async function reportLost(req, res) {
     const n = busNumber.toUpperCase().replace(/[^A-Z0-9]/g, '');
     bus = (await busModel.list()).find((x) => String(x.bus_number).toUpperCase().replace(/[^A-Z0-9]/g, '') === n) || null;
   }
+  // Sent twice (double tap, or retry on a weak network): keep the first report.
+  const { rows: same } = await db.query(
+    `SELECT * FROM lost_items WHERE user_id = $1 AND item = $2 AND bus_number IS NOT DISTINCT FROM $3 AND created_at > now() - interval '2 minutes' LIMIT 1`,
+    [req.user.id, item, bus ? bus.bus_number : busNumber || null]);
+  if (same[0]) { res.status(200).json({ item: same[0] }); return; }
   const { rows } = await db.query(
     `INSERT INTO lost_items (user_id, bus_id, route_id, bus_number, travel_date, item, description, contact_phone)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *`,
@@ -474,6 +597,7 @@ async function timetable(req, res) {
 }
 
 module.exports = {
+  routeLive, listAlarms, createAlarm, removeAlarm,
   routesList,
   timetable,
   nearby,

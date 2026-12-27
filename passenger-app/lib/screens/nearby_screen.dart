@@ -11,6 +11,7 @@ import '../theme/app_theme.dart';
 import '../utils/format.dart';
 import '../widgets/bus_widgets.dart';
 import '../widgets/common.dart';
+import '../widgets/depth.dart';
 import 'track_screen.dart';
 
 /// "Buses near me": the bus stops / bus stands closest to the passenger, the buses coming to each
@@ -206,7 +207,7 @@ class _BusRow extends StatelessWidget {
     final estimated = b.eta?.estimated ?? false;
     return InkWell(
       borderRadius: BorderRadius.circular(12),
-      onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => TrackScreen(busId: b.id, fromStopId: item.stopId))),
+      onTap: () => pushOnce<void>(context, TrackScreen(busId: b.id, fromStopId: item.stopId)),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
         child: Row(children: [

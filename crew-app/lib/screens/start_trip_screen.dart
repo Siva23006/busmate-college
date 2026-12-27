@@ -12,13 +12,20 @@ import 'package:provider/provider.dart';
 import '../core/api_client.dart';
 import '../models/models.dart';
 import '../providers/trip_provider.dart';
+import '../services/face_check.dart';
 import '../services/location_tracker.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common.dart';
 
 /// "Start duty": bus number (type or pick), direction, optional route change, pre-duty checks.
 class StartDutyScreen extends StatefulWidget {
-  const StartDutyScreen({super.key});
+  const StartDutyScreen({super.key, this.bus, this.direction, this.routeId});
+
+  /// Filled in from today's trips, so the crew member only takes the photo and starts.
+  final BusInfo? bus;
+  final String? direction;
+  final int? routeId;
+
   @override
   State<StartDutyScreen> createState() => _StartDutyScreenState();
 }
@@ -41,8 +48,21 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
   /// Face photo for this duty (JPEG bytes), taken with the front camera.
   Uint8List? _face;
 
-  /// Opens the front camera. Returns false if the crew member cancelled.
+  /// What the face check said about [_face].
+  FaceResult? _faceResult;
+  bool _faceBusy = false;
+  int _faceTries = 0;
+
+  bool get _faceReady => _face != null && (_faceResult?.state == FaceState.ok || _faceResult?.state == FaceState.notChecked);
+
+  /// Opens the front camera and checks that one clear face is in the photo.
+  /// Returns true when the photo can be used.
   Future<bool> _takeFace() async {
+    if (_faceBusy) return false; // double tap
+    setState(() {
+      _faceBusy = true;
+      _error = null;
+    });
     try {
       final shot = await ImagePicker().pickImage(
         source: ImageSource.camera,
@@ -57,13 +77,32 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
         if (mounted) setState(() => _error = 'The photo is too large. Please take it again.');
         return false;
       }
-      if (mounted) setState(() => _face = bytes);
-      return true;
+      if (!mounted) return false;
+      setState(() {
+        _face = bytes;
+        _faceResult = null; // "Checking"
+      });
+      final result = await FaceCheck.check(shot.path, bytes);
+      if (!mounted) return false;
+      setState(() {
+        _faceResult = result;
+        if (result.state == FaceState.retake) _faceTries++;
+      });
+      return _faceReady;
     } catch (_) {
       if (mounted) setState(() => _error = 'Could not open the camera. Allow camera access for BusMate Crew and try again.');
       return false;
+    } finally {
+      if (mounted) setState(() => _faceBusy = false);
     }
   }
+
+  /// After three tries the crew member is never stuck: the depot looks at the photo instead.
+  void _useAnyway() => setState(() {
+        _faceResult = const FaceResult.notChecked();
+        _error = null;
+      });
+
   bool _busy = false;
   String? _error;
   TrackingStartException? _gpsProblem;
@@ -82,6 +121,15 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final b = widget.bus;
+    if (b != null) {
+      _bus = b;
+      _busCtrl.text = b.number;
+      _serviceClass = b.serviceClass;
+      _isAc = b.isAc;
+      if (widget.direction != null) _direction = widget.direction!;
+      if (widget.routeId != null && widget.routeId != b.routeId) _routeId = widget.routeId;
+    }
     _check();
     Connectivity().checkConnectivity().then(_setConn);
     _connSub = Connectivity().onConnectivityChanged.listen(_setConn);
@@ -160,7 +208,7 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
     final q = _norm(query);
     final list = q.isEmpty
         ? List<BusInfo>.of(buses)
-        : buses.where((b) => _norm(b.number).contains(q) || _norm(b.registration ?? '').contains(q)).toList();
+        : buses.where((b) => _norm(b.number).contains(q) || _norm(b.registration ?? '').contains(q) || _norm(b.routeTitle ?? '').startsWith(q)).toList();
     // Buses with a running trip first (a conductor joins the driver's trip).
     list.sort((a, b) {
       if (a.running != b.running) return a.running ? -1 : 1;
@@ -221,16 +269,22 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
   }
 
   Future<void> _start() async {
+    if (_busy || _faceBusy) return; // double tap
     final typed = _busCtrl.text.trim();
     final bus = _bus;
     if (bus == null && typed.length < 2) {
       setState(() => _error = 'Enter the bus number.');
       return;
     }
+    if (bus == null && _exactMatch(context.read<TripProvider>().home?.buses ?? const <BusInfo>[], typed) == null &&
+        _matches(context.read<TripProvider>().home?.buses ?? const <BusInfo>[], typed).isNotEmpty) {
+      setState(() => _error = 'Tap your bus in the list.');
+      return;
+    }
     // Face check: every duty start / join needs a fresh selfie (the depot sees it with the trip).
-    if (_face == null) {
+    if (!_faceReady) {
       if (!await _takeFace()) {
-        if (mounted && _error == null) setState(() => _error = 'Take a face photo to start duty.');
+        if (mounted && _error == null && _face == null) setState(() => _error = 'Take a face photo to start duty.');
         return;
       }
       if (!mounted) return;
@@ -255,6 +309,7 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
         serviceClass: _serviceClass ?? match?.serviceClass,
         isAc: _isAc ?? match?.isAc,
         photo: _face == null ? null : base64Encode(_face!),
+        faceOk: _faceResult?.state == FaceState.ok,
       );
       if (!mounted) return;
       navigator.popUntil((r) => r.isFirst); // RootGate now shows the duty screen
@@ -354,7 +409,7 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
                       if (m != null) _pickBus(m);
                     },
                     decoration: InputDecoration(
-                      hintText: 'e.g. TN 01 N 1057',
+                      hintText: '200 or bus number',
                       prefixIcon: const Icon(Icons.directions_bus_rounded),
                       suffixIcon: _busCtrl.text.isEmpty
                           ? null
@@ -518,34 +573,12 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
               ],
             ),
           ),
-          // Face check row: photo preview + retake.
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Ui.pad, 0, Ui.pad, 10),
-            child: Row(children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  width: 52,
-                  height: 52,
-                  color: context.surface,
-                  child: _face == null
-                      ? Icon(Icons.face_retouching_natural_rounded, color: context.hint)
-                      : Image.memory(_face!, fit: BoxFit.cover, gaplessPlayback: true),
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  _face == null ? 'Face check: the camera opens when you start. Look straight at the phone.' : 'Face photo ready',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: context.hint),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: _busy ? null : _takeFace,
-                icon: const Icon(Icons.photo_camera_front_rounded, size: 18),
-                label: Text(_face == null ? 'Take now' : 'Retake'),
-              ),
-            ]),
+          _FaceRow(
+            photo: _face,
+            result: _faceResult,
+            busy: _faceBusy,
+            onTake: _busy || _faceBusy ? null : _takeFace,
+            onUseAnyway: _faceTries >= 3 && _faceResult?.state == FaceState.retake ? _useAnyway : null,
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(Ui.pad, 0, Ui.pad, Ui.pad),
@@ -556,7 +589,7 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
                 flex: 2,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(backgroundColor: BrandColors.green, foregroundColor: Colors.white),
-                  onPressed: _busy ? null : _start,
+                  onPressed: _busy || _faceBusy ? null : _start,
                   icon: _busy
                       ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))
                       : Icon(joining ? Icons.group_add_rounded : Icons.play_arrow_rounded, size: 22),
@@ -567,6 +600,69 @@ class _StartDutyScreenState extends State<StartDutyScreen> with WidgetsBindingOb
           ),
         ]),
       ),
+    );
+  }
+}
+
+/// Duty photo with the answer of the face check (green = clear, red = take it again).
+class _FaceRow extends StatelessWidget {
+  const _FaceRow({required this.photo, required this.result, required this.busy, required this.onTake, required this.onUseAnyway});
+  final Uint8List? photo;
+  final FaceResult? result;
+  final bool busy;
+  final VoidCallback? onTake;
+  final VoidCallback? onUseAnyway;
+
+  @override
+  Widget build(BuildContext context) {
+    final state = result?.state;
+    final (color, icon) = switch (state) {
+      FaceState.ok => (BrandColors.green, Icons.check_circle_rounded),
+      FaceState.retake => (BrandColors.red, Icons.error_rounded),
+      FaceState.notChecked => (BrandColors.yellow, Icons.info_rounded),
+      null => (context.hint, Icons.face_rounded),
+    };
+    final text = photo == null ? 'Take a face photo. Look straight at the phone.' : (result?.message ?? 'Checking your face');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Ui.pad, 8, Ui.pad, 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            width: 60,
+            height: 60,
+            decoration: BoxDecoration(
+              color: context.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: photo == null ? context.hint.withValues(alpha: 0.4) : color, width: photo == null ? 1.5 : 3),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: photo == null
+                ? Icon(Icons.face_retouching_natural_rounded, color: context.hint, size: 28)
+                : Image.memory(photo!, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => Icon(Icons.face_rounded, color: context.hint)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Semantics(
+              liveRegion: true,
+              child: Row(children: [
+                if (busy && photo != null && result == null)
+                  const Padding(padding: EdgeInsets.only(right: 8), child: SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2.4)))
+                else if (state != null)
+                  Padding(padding: const EdgeInsets.only(right: 6), child: Icon(icon, size: 20, color: color)),
+                Expanded(child: Text(text, style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700, color: state == null ? context.hint : color, height: 1.25))),
+              ]),
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton.icon(
+            onPressed: onTake,
+            icon: const Icon(Icons.photo_camera_front_rounded, size: 20),
+            label: Text(photo == null ? 'Take now' : 'Retake'),
+          ),
+        ]),
+        if (onUseAnyway != null) TextButton(onPressed: onUseAnyway, child: const Text('Use this photo, the depot will check it')),
+      ]),
     );
   }
 }

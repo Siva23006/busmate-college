@@ -10,6 +10,7 @@ import '../theme/app_theme.dart';
 import '../utils/format.dart';
 import '../widgets/bus_widgets.dart';
 import '../widgets/common.dart';
+import '../widgets/depth.dart';
 import 'track_screen.dart';
 
 /// The whole day's departures of one route, first bus to last (like "Where is my Train"):
@@ -294,8 +295,7 @@ class _DepartureTile extends StatelessWidget {
             if (live != null) ...[
               const SizedBox(height: 8),
               FilledButton.icon(
-                onPressed: () => Navigator.push(context,
-                    MaterialPageRoute<void>(builder: (_) => TrackScreen(busId: live.busId, fromStopId: stop.id))),
+                onPressed: () => pushOnce<void>(context, TrackScreen(busId: live.busId, fromStopId: stop.id)),
                 icon: const Icon(Icons.my_location_rounded),
                 label: Text('Track ${d.busNumber ?? 'bus'} live'),
               ),
