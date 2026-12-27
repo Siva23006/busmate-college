@@ -531,7 +531,12 @@ function start() {
     await checkNotStarted(settings).catch(warn('not started'));
     await checkParking().catch(warn('parking'));
   };
-  const timer = setInterval(() => tick().catch(warn('monitor')), 60_000);
+  let running = false; // never run two ticks at once (a slow database could overlap them)
+  const timer = setInterval(() => {
+    if (running) return;
+    running = true;
+    tick().catch(warn('monitor')).finally(() => { running = false; });
+  }, 60_000);
   timer.unref();
   return timer;
 }

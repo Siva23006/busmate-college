@@ -38,8 +38,15 @@ async function check() {
   }
 }
 
+// A slow database can make one check last longer than 15 s; never run two at once,
+// otherwise the same bus could raise two "offline" alerts.
+let running = false;
 function start() {
-  const timer = setInterval(() => check().catch((e) => console.warn('[offline-monitor]', e.message)), 15000);
+  const timer = setInterval(() => {
+    if (running) return;
+    running = true;
+    check().catch((e) => console.warn('[offline-monitor]', e.message)).finally(() => { running = false; });
+  }, 15000);
   timer.unref();
   return timer;
 }

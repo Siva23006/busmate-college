@@ -27,7 +27,8 @@ const userKey = (req) => {
   const sub = token && jwt.decode(token)?.sub;
   return sub ? `u:${sub}` : `ip:${rateLimit.ipKeyGenerator ? rateLimit.ipKeyGenerator(req.ip) : req.ip}`;
 };
-app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: env.RATE_LIMIT_IP_PER_MIN, standardHeaders: true, legacyHeaders: false })); // per IP: abuse ceiling
+app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: env.RATE_LIMIT_IP_PER_MIN, standardHeaders: true, legacyHeaders: false,
+  message: { error: { code: 'RATE_LIMITED', message: 'Too many requests. Please wait a minute and try again.' } } })); // per IP: abuse ceiling
 app.use('/api', rateLimit({ windowMs: 60 * 1000, limit: 240, standardHeaders: true, legacyHeaders: false, keyGenerator: userKey,
   message: { error: { code: 'RATE_LIMITED', message: 'Too many requests. Please wait a moment.' } } }));
 

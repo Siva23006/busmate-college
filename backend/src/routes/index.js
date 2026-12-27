@@ -35,7 +35,10 @@ router.get('/health', h(async (_req, res) => {
 
 // ---------- Auth ----------
 // Login: 10 tries per account per 15 min (stops password guessing) and 100 per IP (shared mobile IPs).
-const loginIp = rateLimit({ windowMs: 15 * 60 * 1000, limit: 100, standardHeaders: true, legacyHeaders: false });
+// Behind Render's proxies many phones can appear as one IP, so this cap is high; the
+// per-account limit below is what stops password guessing.
+const loginIp = rateLimit({ windowMs: 15 * 60 * 1000, limit: 1000, standardHeaders: true, legacyHeaders: false,
+  message: { error: { code: 'TOO_MANY_ATTEMPTS', message: 'Too many logins from this network. Try again in 15 minutes.' } } });
 const loginKey = (req) => `login:${String((req.body && req.body.identifier) || '').trim().toLowerCase()}:${rateLimit.ipKeyGenerator ? rateLimit.ipKeyGenerator(req.ip) : req.ip}`;
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => (req.user ? `pw:${req.user.id}` : loginKey(req)),
   message: { error: { code: 'TOO_MANY_ATTEMPTS', message: 'Too many login attempts. Try again in 15 minutes.' } } });
@@ -59,7 +62,7 @@ const signupLimiter = rateLimit({ windowMs: 60 * 60 * 1000, limit: 10, standardH
 router.post('/auth/signup', signupLimiter, validate({ body: v.signup }), h(auth.signup));
 
 // ---------- Public (no login): the "share my trip" page for family members ----------
-const shareLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false });
+const shareLimiter = rateLimit({ windowMs: 60 * 1000, limit: 30, standardHeaders: true, legacyHeaders: false, message: { error: { code: 'RATE_LIMITED', message: 'Too many requests. Please wait a minute and try again.' } } });
 router.get('/public/share/:token', shareLimiter, h(pax.publicShare));
 router.get('/auth/me', requireAuth, h(auth.me));
 router.put('/me/fcm-token', requireAuth, validate({ body: v.fcmToken }), h(auth.setFcmToken));
@@ -119,7 +122,8 @@ router.get('/trips/:id/path', STAFF, byId, h(ops.trips.path));
 
 // ---------- Tracking (REST fallback; the app normally uses Socket.IO) ----------
 // Per signed-in user (crew phones on the same mobile network often share one IP).
-const trackingLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => `t:${req.user.id}` });
+const trackingLimiter = rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: true, legacyHeaders: false, keyGenerator: (req) => `t:${req.user.id}`,
+  message: { error: { code: 'RATE_LIMITED', message: 'Too many requests. Please wait a minute and try again.' } } });
 router.post('/tracking/location', DRIVER, trackingLimiter, validate({ body: v.location }), h(ops.postLocation));
 // Low network: points stored on the phone while offline, sent together.
 router.post('/tracking/batch', DRIVER, trackingLimiter, validate({ body: v.locationBatch }), h(crew.locationBatch));

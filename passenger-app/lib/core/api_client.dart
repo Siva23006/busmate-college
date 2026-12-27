@@ -60,7 +60,8 @@ class ApiClient {
     final err = (json['error'] as Map<String, dynamic>?) ?? {};
     if (res.statusCode == 401 && !path.startsWith('/auth/login') && !path.startsWith('/auth/signup')) onUnauthorized?.call();
     throw ApiException(
-      (err['message'] as String?) ?? 'Request failed (${res.statusCode}).',
+      (err['message'] as String?) ??
+          (res.statusCode == 429 ? 'Too many requests. Please wait a minute and try again.' : 'Request failed (${res.statusCode}).'),
       status: res.statusCode,
       code: (err['code'] as String?) ?? 'ERROR',
     );
